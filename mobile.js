@@ -2047,6 +2047,149 @@
   window.render = function () { baseRender(); renderExtras(); };
   renderExtras();
 
+  // ---------- snap a handwritten list ----------
+  // Photos of a list (front, back, more pages) plus the total paid. The phone reads the lines,
+  // you fix anything it got wrong, and the total is split evenly across every piece.
+  document.querySelectorAll('[data-snap]').forEach(b => b.insertAdjacentHTML('afterend', '<button type="button" class="button snap-btn" data-snaplist>📝 Snap a list</button>'));
+  document.body.insertAdjacentHTML('beforeend',
+    '<dialog class="sheet" id="listSheet" aria-labelledby="listTitle"><form id="listForm" method="dialog"><div class="sheet-head"><h2 id="listTitle">Add a handwritten list</h2><button type="button" class="sheet-close" data-close aria-label="Close">×</button></div><div class="sheet-body">' +
+    '<p class="helper">1. Take a photo of each side of the list. 2. Check the items. 3. Enter the total you paid.</p>' +
+    '<div class="ls-photos" id="lsPhotos"></div>' +
+    '<div class="ls-add"><label class="button ghost ls-pick">📷 Take a photo<input type="file" accept="image/*" capture="environment" id="lsCam" hidden></label><label class="button ghost ls-pick">🖼 From photos<input type="file" accept="image/*" multiple id="lsLib" hidden></label></div>' +
+    '<div class="helper" id="lsStatus"></div>' +
+    '<h3 class="ls-h">Items on the list</h3><p class="helper">Fix any line the phone misread. Set how many of each you bought.</p>' +
+    '<div id="lsRows"></div><button type="button" class="link" id="lsAddRow">+ Add a line</button>' +
+    '<div class="sheet-row" style="margin-top:14px"><label>Total paid<input name="total" required type="number" min="0" step=".01" inputmode="decimal" placeholder="0.00"></label><label>Date<input name="date" type="date" required></label></div>' +
+    '<label>Booth<select name="booth"><option value="">Pick for each item (best guess)</option></select></label>' +
+    '<fieldset class="inv-choice"><legend>Add these to inventory?</legend><label><input type="radio" name="invDest" value="overall" required> Overall</label><label><input type="radio" name="invDest" value="store"> Store (' + STORE_SHORT + ')</label><label><input type="radio" name="invDest" value="both"> Both</label><label><input type="radio" name="invDest" value="none"> Neither</label></fieldset>' +
+    '<div class="unit-preview" id="lsPreview"></div>' +
+    '<div class="sheet-actions"><button type="submit" class="button" id="lsSave">Save all items</button></div>' +
+    '</div></form></dialog>');
+  const lf = $('listForm');
+  lf.booth.insertAdjacentHTML('beforeend', boothOptions(''));
+  lf.booth.value = '';
+  let lsFiles = [], lsRows = [], lsBusy = 0;
+
+  // Split the total evenly per piece, to the penny; leftover pennies go to the first pieces so it adds up exactly.
+  function splitTotal(total, rows) {
+    const cents = Math.round((Number(total) || 0) * 100), pieces = rows.reduce((t, r) => t + r.qty, 0);
+    if (!pieces) return { each: 0, amounts: rows.map(() => 0) };
+    const base = Math.floor(cents / pieces); let extra = cents - base * pieces;
+    const amounts = rows.map(r => { const add = Math.min(extra, r.qty); extra -= add; return (base * r.qty + add) / 100; });
+    return { each: cents / pieces / 100, amounts, pieces };
+  }
+  // One line of handwriting: "3 shirts", "shirts x3", "- mugs (2)". List numbers like "1." are dropped.
+  function parseLine(raw) {
+    let s = raw.replace(/[|_~`"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+    s = s.replace(/^[-•*·.,:;]+\s*/, '').replace(/^\d{1,2}[.)]\s+/, '');
+    s = s.replace(/\$\s?\d+(?:[.,]\d{1,2})?/g, '').replace(/(?<![a-z])\d+[.,]\d{2}(?!\d)/gi, '').trim();
+    let qty = 1, m;
+    if ((m = /^(\d{1,3})\s*[x×]?\s+(.+)$/i.exec(s))) { qty = Number(m[1]); s = m[2]; }
+    else if ((m = /^(.+?)\s*[x×]\s*(\d{1,3})$/i.exec(s)) || (m = /^(.+?)\s*\((\d{1,3})\)$/.exec(s))) { qty = Number(m[2]); s = m[1]; }
+    s = s.replace(/[-–—=:.,;]+$/, '').trim();
+    if ((s.match(/[a-z]/gi) || []).length < 3) return null;
+    return { item: s.charAt(0).toUpperCase() + s.slice(1), qty: Math.max(1, Math.min(999, qty || 1)) };
+  }
+  // The total written on the list: a line that says total, or the biggest dollar amount.
+  function listTotal(text) {
+    const amt = l => [...l.matchAll(/\$?\s?(\d{1,4}(?:[.,]\d{2})?)/g)].map(m => Number(m[1].replace(',', '.'))).filter(n => n > 0 && n < 10000);
+    const lines = text.split('\n'), tl = lines.filter(l => /tot|sum|paid|spent/i.test(l)).map(amt).flat();
+    if (tl.length) return tl[tl.length - 1];
+    const dollars = [...text.matchAll(/\$\s?(\d{1,4}(?:[.,]\d{2})?)/g)].map(m => Number(m[1].replace(',', '.')));
+    return dollars.length ? Math.max(...dollars) : 0;
+  }
+  // Grey and higher contrast helps the reader with pen on paper.
+  function prepPhoto(file) {
+    return new Promise((ok, no) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        const d = g.getImageData(0, 0, c.width, c.height), p = d.data; let lo = 255, hi = 0;
+        for (let i = 0; i < p.length; i += 4) { const v = p[i] * .299 + p[i + 1] * .587 + p[i + 2] * .114; p[i] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+        const span = Math.max(1, hi - lo);
+        for (let i = 0; i < p.length; i += 4) { const v = Math.max(0, Math.min(255, (p[i] - lo) * 255 / span * 1.15 - 10)); p[i] = p[i + 1] = p[i + 2] = v; }
+        g.putImageData(d, 0, 0);
+        c.toBlob(b => b ? ok(b) : no(new Error('photo')), 'image/jpeg', 0.9);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); no(new Error('photo')); };
+      img.src = url;
+    });
+  }
+  function drawPhotos() {
+    $('lsPhotos').innerHTML = lsFiles.map((p, i) => '<figure class="ls-photo"><img src="' + p.url + '" alt="List photo ' + (i + 1) + '"><figcaption>' + (i === 0 ? 'Front' : i === 1 ? 'Back' : 'Page ' + (i + 1)) + '</figcaption><button type="button" class="del" data-lsdel="' + i + '" aria-label="Remove photo ' + (i + 1) + '">×</button></figure>').join('');
+  }
+  function drawRows() {
+    $('lsRows').innerHTML = lsRows.length ? lsRows.map((r, i) => '<div class="ls-row"><input class="ls-item" data-i="' + i + '" value="' + esc(r.item) + '" aria-label="Item ' + (i + 1) + '" placeholder="Item"><input class="ls-qty" data-i="' + i + '" type="number" min="1" inputmode="numeric" value="' + r.qty + '" aria-label="How many of item ' + (i + 1) + '"><span class="ls-cost" id="lsCost' + i + '"></span><button type="button" class="del" data-lsrow="' + i + '" aria-label="Remove line ' + (i + 1) + '">×</button></div>').join('')
+      : '<p class="helper">No items yet. Add photos, or type them with <b>+ Add a line</b>.</p>';
+    updateSplit();
+  }
+  function updateSplit() {
+    const rows = lsRows.filter(r => r.item.trim()), total = Number(lf.total.value) || 0, s = splitTotal(total, rows);
+    let k = 0;
+    lsRows.forEach((r, i) => { const el = $('lsCost' + i); if (el) el.textContent = r.item.trim() && total > 0 ? money(s.amounts[k++]) : ''; });
+    $('lsPreview').innerHTML = rows.length && total > 0 ? '<b>' + s.pieces + '</b> piece' + (s.pieces === 1 ? '' : 's') + ' · <b>' + money(s.each) + '</b> each · Suggested sell price (2×) <b>' + money(s.each * 2) + '</b>' : '';
+    $('lsSave').textContent = rows.length ? 'Save ' + rows.length + ' item' + (rows.length === 1 ? '' : 's') : 'Save all items';
+  }
+  async function readPhoto(entry) {
+    lsBusy++; $('lsStatus').textContent = '📖 Reading the list…';
+    try {
+      const text = await readTag(await prepPhoto(entry.file), pct => { $('lsStatus').textContent = '📖 Reading the list… ' + pct + '%'; });
+      const found = text.split('\n').filter(l => !/tot|sum|paid|spent|tax/i.test(l)).map(parseLine).filter(Boolean);
+      lsRows = lsRows.filter(r => r.item.trim()).concat(found);
+      const t = listTotal(text); if (t && !lf.total.value) lf.total.value = t.toFixed(2);
+      $('lsStatus').innerHTML = found.length ? 'Found <b>' + found.length + '</b> line' + (found.length === 1 ? '' : 's') + '. Handwriting is hard to read, so check each one.' : 'Couldn\'t make out any lines on that photo. Type them with <b>+ Add a line</b>.';
+    } catch (e) { $('lsStatus').textContent = 'Couldn\'t read the photo (the reader needs internet the first time). You can still type the items.'; }
+    lsBusy--; drawRows();
+  }
+  function addPhotos(files) {
+    [...files].filter(f => f.type.startsWith('image/')).forEach(f => { const e = { file: f, url: URL.createObjectURL(f) }; lsFiles.push(e); drawPhotos(); readPhoto(e); });
+  }
+  function openList() {
+    lsFiles.forEach(p => URL.revokeObjectURL(p.url)); lsFiles = []; lsRows = [];
+    lf.reset(); lf.date.value = todayIso(); lf.booth.value = '';
+    $('lsStatus').textContent = ''; drawPhotos(); drawRows();
+    $('listSheet').showModal();
+  }
+  document.addEventListener('click', e => { if (e.target.closest('[data-snaplist]')) openList(); });
+  ['lsCam', 'lsLib'].forEach(id => $(id).addEventListener('change', e => { addPhotos(e.target.files); e.target.value = ''; }));
+  $('lsAddRow').addEventListener('click', () => { lsRows.push({ item: '', qty: 1 }); drawRows(); const all = document.querySelectorAll('.ls-item'); all[all.length - 1].focus(); });
+  $('listSheet').addEventListener('click', e => {
+    const d = e.target.closest('[data-lsdel]'), r = e.target.closest('[data-lsrow]');
+    if (d) { const [p] = lsFiles.splice(Number(d.dataset.lsdel), 1); URL.revokeObjectURL(p.url); drawPhotos(); }
+    if (r) { lsRows.splice(Number(r.dataset.lsrow), 1); drawRows(); }
+  });
+  $('listSheet').addEventListener('input', e => {
+    const t = e.target, i = Number(t.dataset.i);
+    if (t.matches('.ls-item')) lsRows[i].item = t.value;
+    else if (t.matches('.ls-qty')) lsRows[i].qty = Math.max(1, Math.round(Number(t.value) || 1));
+    updateSplit();
+  });
+  lf.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (lsBusy) { toast('Still reading a photo. One moment.'); return; }
+    const rows = lsRows.map(r => ({ item: r.item.trim(), qty: r.qty })).filter(r => r.item), total = Number(lf.total.value);
+    if (!rows.length) { toast('Add at least one item.'); return; }
+    if (!(total > 0)) { toast('Enter the total you paid.'); lf.total.focus(); return; }
+    const date = lf.date.value || todayIso(), dest = lf.invDest.value, s = splitTotal(total, rows);
+    let m = monthOf(date); if (!months.includes(m)) m = currentMonth;
+    // Photos are saved smaller so a long list doesn't fill up the phone.
+    const photos = await Promise.all(lsFiles.map((p, i) => shrink(p.file, 1400).then(b => new File([b], 'list-' + date + '-' + (i + 1) + '.jpg', { type: 'image/jpeg' })).catch(() => p.file)));
+    rows.forEach((r, i) => {
+      const booth = lf.booth.value || boothFor(r.item), amount = s.amounts[i];
+      (data.purchases[m] = data.purchases[m] || []).push({ item: r.item, booth, qty: r.qty, amount, date, fromList: true });
+      addToInventory(dest, r.item, booth, r.qty, amount, 0, false);
+      if (photos.length) saveDocs(r.item, photos, 'Receipt', 'Handwritten list ' + date + ' · ' + money(total) + ' total');
+    });
+    save(); render(); $('listSheet').close();
+    $('purchaseMonth').value = m; render();
+    toast(rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' saved to ' + m + ' at ' + money(s.each) + ' each.');
+  });
+  lf.total.addEventListener('input', updateSplit);
+  // For testing in the browser console.
+  window._listSnap = { parseLine, splitTotal, listTotal };
+
   // ---------- offline / home-screen app ----------
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

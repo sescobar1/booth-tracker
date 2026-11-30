@@ -462,3 +462,16 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ls-copy input{display:block;margin-top:4px;border:1px solid #cbd9df;border-radius:7px;padding:9px;font:inherit;width:100%}
 @media (max-width:760px){.cards.ls-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.ls-cards .card{padding:10px}.ls-cards .value{font-size:1.2rem}.ls-cards .label{font-size:.7rem}}
 #lsSheet textarea,.ls-copy input{font-weight:400}
+/* Snap a handwritten list */
+.ls-photos{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.ls-photo{position:relative;margin:0;width:92px}
+.ls-photo img{width:92px;height:110px;object-fit:cover;border-radius:9px;border:1px solid var(--line);display:block}
+.ls-photo figcaption{font-size:.75rem;color:#5c6b74;text-align:center;margin-top:3px}
+.ls-photo .del{position:absolute;top:4px;right:4px;background:#fff;padding:2px 7px}
+.ls-add{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.sheet-body label.ls-pick{display:inline-flex;align-items:center;margin:0;font-size:.95rem;color:var(--navy);cursor:pointer}
+.ls-h{font-size:1rem;margin:14px 0 4px}
+.ls-row{display:grid;grid-template-columns:1fr 64px 70px 30px;gap:6px;align-items:center;margin-bottom:6px}
+.sheet-body .ls-row input{margin-top:0;padding:9px}
+.ls-cost{font-size:.85rem;text-align:right;color:#4e5f69;font-weight:700}
+.ls-row .del{padding:5px 0}
