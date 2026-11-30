@@ -2057,8 +2057,9 @@
     '<div class="ls-photos" id="lsPhotos"></div>' +
     '<div class="ls-add"><label class="button ghost ls-pick">📷 Take a photo<input type="file" accept="image/*" capture="environment" id="lsCam" hidden></label><label class="button ghost ls-pick">🖼 From photos<input type="file" accept="image/*" multiple id="lsLib" hidden></label></div>' +
     '<div class="helper" id="lsStatus"></div>' +
-    '<h3 class="ls-h">Items on the list</h3><p class="helper">Fix any line the phone misread. Set how many of each you bought.</p>' +
+    '<h3 class="ls-h">Items on the list</h3><p class="helper">Fix any line the phone misread. The last box is that item\'s cost: leave it to split the total, or type your own.</p>' +
     '<div id="lsRows"></div><button type="button" class="link" id="lsAddRow">+ Add a line</button>' +
+    '<fieldset class="inv-choice ls-split"><legend>Split the total</legend><label><input type="radio" name="split" value="item" checked> Same for each item</label><label><input type="radio" name="split" value="piece"> By how many of each</label></fieldset>' +
     '<div class="sheet-row" style="margin-top:14px"><label>Total paid<input name="total" required type="number" min="0" step=".01" inputmode="decimal" placeholder="0.00"></label><label>Date<input name="date" type="date" required></label></div>' +
     '<label>Booth<select name="booth"><option value="">Pick for each item (best guess)</option></select></label>' +
     '<fieldset class="inv-choice"><legend>Add these to inventory?</legend><label><input type="radio" name="invDest" value="overall" required> Overall</label><label><input type="radio" name="invDest" value="store"> Store (' + STORE_SHORT + ')</label><label><input type="radio" name="invDest" value="both"> Both</label><label><input type="radio" name="invDest" value="none"> Neither</label></fieldset>' +
@@ -2071,12 +2072,19 @@
   let lsFiles = [], lsRows = [], lsBusy = 0;
 
   // Split the total evenly per piece, to the penny; leftover pennies go to the first pieces so it adds up exactly.
-  function splitTotal(total, rows) {
-    const cents = Math.round((Number(total) || 0) * 100), pieces = rows.reduce((t, r) => t + r.qty, 0);
-    if (!pieces) return { each: 0, amounts: rows.map(() => 0) };
-    const base = Math.floor(cents / pieces); let extra = cents - base * pieces;
-    const amounts = rows.map(r => { const add = Math.min(extra, r.qty); extra -= add; return (base * r.qty + add) / 100; });
-    return { each: cents / pieces / 100, amounts, pieces };
+  // Split the total evenly per item (each line the same, no matter how many) or per piece.
+  // A cost you type on a line stays put; the rest of the total is split across the other lines.
+  // Leftover pennies go to the first lines so it adds up exactly.
+  function splitTotal(total, rows, mode) {
+    const cents = Math.round((Number(total) || 0) * 100), w = r => mode === 'piece' ? r.qty : 1;
+    const fixed = rows.reduce((t, r) => t + (r.cost != null ? Math.round(r.cost * 100) : 0), 0);
+    const free = rows.filter(r => r.cost == null), shares = free.reduce((t, r) => t + w(r), 0), left = cents - fixed;
+    const base = shares && left > 0 ? Math.floor(left / shares) : 0; let extra = shares && left > 0 ? left - base * shares : 0;
+    const amounts = rows.map(r => {
+      if (r.cost != null) return Math.round(r.cost * 100) / 100;
+      const add = Math.min(extra, w(r)); extra -= add; return (base * w(r) + add) / 100;
+    });
+    return { amounts, left: left / 100, shares, share: shares ? Math.max(0, left) / shares / 100 : 0, over: left < 0 };
   }
   // One line of handwriting: "3 shirts", "shirts x3", "- mugs (2)". List numbers like "1." are dropped.
   function parseLine(raw) {
@@ -2121,15 +2129,23 @@
     $('lsPhotos').innerHTML = lsFiles.map((p, i) => '<figure class="ls-photo"><img src="' + p.url + '" alt="List photo ' + (i + 1) + '"><figcaption>' + (i === 0 ? 'Front' : i === 1 ? 'Back' : 'Page ' + (i + 1)) + '</figcaption><button type="button" class="del" data-lsdel="' + i + '" aria-label="Remove photo ' + (i + 1) + '">×</button></figure>').join('');
   }
   function drawRows() {
-    $('lsRows').innerHTML = lsRows.length ? lsRows.map((r, i) => '<div class="ls-row"><input class="ls-item" data-i="' + i + '" value="' + esc(r.item) + '" aria-label="Item ' + (i + 1) + '" placeholder="Item"><input class="ls-qty" data-i="' + i + '" type="number" min="1" inputmode="numeric" value="' + r.qty + '" aria-label="How many of item ' + (i + 1) + '"><span class="ls-cost" id="lsCost' + i + '"></span><button type="button" class="del" data-lsrow="' + i + '" aria-label="Remove line ' + (i + 1) + '">×</button></div>').join('')
+    $('lsRows').innerHTML = lsRows.length ? lsRows.map((r, i) => '<div class="ls-row"><input class="ls-item" data-i="' + i + '" value="' + esc(r.item) + '" aria-label="Item ' + (i + 1) + '" placeholder="Item"><input class="ls-qty" data-i="' + i + '" type="number" min="1" inputmode="numeric" value="' + r.qty + '" aria-label="How many of item ' + (i + 1) + '"><input class="ls-cost" data-i="' + i + '" id="lsCost' + i + '" type="number" min="0" step=".01" inputmode="decimal" aria-label="Cost of item ' + (i + 1) + '"' + (r.cost != null ? ' value="' + r.cost.toFixed(2) + '"' : '') + '><button type="button" class="del" data-lsrow="' + i + '" aria-label="Remove line ' + (i + 1) + '">×</button></div>').join('')
       : '<p class="helper">No items yet. Add photos, or type them with <b>+ Add a line</b>.</p>';
     updateSplit();
   }
   function updateSplit() {
-    const rows = lsRows.filter(r => r.item.trim()), total = Number(lf.total.value) || 0, s = splitTotal(total, rows);
+    const rows = lsRows.filter(r => r.item.trim()), total = Number(lf.total.value) || 0, mode = lf.split.value, sp = splitTotal(total, rows, mode);
     let k = 0;
-    lsRows.forEach((r, i) => { const el = $('lsCost' + i); if (el) el.textContent = r.item.trim() && total > 0 ? money(s.amounts[k++]) : ''; });
-    $('lsPreview').innerHTML = rows.length && total > 0 ? '<b>' + s.pieces + '</b> piece' + (s.pieces === 1 ? '' : 's') + ' · <b>' + money(s.each) + '</b> each · Suggested sell price (2×) <b>' + money(s.each * 2) + '</b>' : '';
+    lsRows.forEach((r, i) => {
+      const el = $('lsCost' + i); if (!el) return;
+      const a = r.item.trim() ? sp.amounts[k++] : 0;
+      el.classList.toggle('typed', r.cost != null);
+      if (r.cost == null) { el.value = ''; el.placeholder = r.item.trim() && total > 0 ? a.toFixed(2) : '0.00'; }
+    });
+    const typed = rows.some(r => r.cost != null);
+    $('lsPreview').innerHTML = !rows.length || !(total > 0) ? ''
+      : sp.over ? '<span class="ls-warn">The costs you typed add up to more than the total. Lower one, or raise the total.</span>'
+      : '<b>' + rows.length + '</b> item' + (rows.length === 1 ? '' : 's') + (sp.shares ? ' · <b>' + money(sp.share) + '</b> per ' + (mode === 'piece' ? 'piece' : 'item') + (typed ? ' for the ones you didn\'t type' : '') : '') + '. Tap any cost to change it.';
     $('lsSave').textContent = rows.length ? 'Save ' + rows.length + ' item' + (rows.length === 1 ? '' : 's') : 'Save all items';
   }
   async function readPhoto(entry) {
@@ -2164,15 +2180,17 @@
     const t = e.target, i = Number(t.dataset.i);
     if (t.matches('.ls-item')) lsRows[i].item = t.value;
     else if (t.matches('.ls-qty')) lsRows[i].qty = Math.max(1, Math.round(Number(t.value) || 1));
+    else if (t.matches('.ls-cost')) lsRows[i].cost = t.value === '' ? null : Math.max(0, Number(t.value) || 0);
     updateSplit();
   });
   lf.addEventListener('submit', async e => {
     e.preventDefault();
     if (lsBusy) { toast('Still reading a photo. One moment.'); return; }
-    const rows = lsRows.map(r => ({ item: r.item.trim(), qty: r.qty })).filter(r => r.item), total = Number(lf.total.value);
+    const rows = lsRows.map(r => ({ item: r.item.trim(), qty: r.qty, cost: r.cost })).filter(r => r.item), total = Number(lf.total.value);
     if (!rows.length) { toast('Add at least one item.'); return; }
     if (!(total > 0)) { toast('Enter the total you paid.'); lf.total.focus(); return; }
-    const date = lf.date.value || todayIso(), dest = lf.invDest.value, s = splitTotal(total, rows);
+    const date = lf.date.value || todayIso(), dest = lf.invDest.value, s = splitTotal(total, rows, lf.split.value);
+    if (s.over) { toast('The costs you typed add up to more than the total.'); return; }
     let m = monthOf(date); if (!months.includes(m)) m = currentMonth;
     // Photos are saved smaller so a long list doesn't fill up the phone.
     const photos = await Promise.all(lsFiles.map((p, i) => shrink(p.file, 1400).then(b => new File([b], 'list-' + date + '-' + (i + 1) + '.jpg', { type: 'image/jpeg' })).catch(() => p.file)));
@@ -2184,9 +2202,10 @@
     });
     save(); render(); $('listSheet').close();
     $('purchaseMonth').value = m; render();
-    toast(rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' saved to ' + m + ' at ' + money(s.each) + ' each.');
+    toast(rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' saved to ' + m + ' (' + money(s.amounts.reduce((t, a) => t + a, 0)) + ' total).');
   });
   lf.total.addEventListener('input', updateSplit);
+  lf.querySelectorAll('[name=split]').forEach(r => r.addEventListener('change', updateSplit));
   // For testing in the browser console.
   window._listSnap = { parseLine, splitTotal, listTotal };
 
