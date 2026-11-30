@@ -441,10 +441,10 @@
   // Store reports can list the same sales again under "Today", "Current Week" and "Current Month". Each section
   // starts at a title or totals line; a sale counts as many times as it appears in any one section, never more.
   const SECTION_LINE = /^(today|yesterday|current (day|week|month|year)|this (week|month|year)|total items|gross sales|net sales)\b/i;
-  function onceAcrossSections(entries) {
+  function onceAcrossSections(entries, key) {
     const seen = {}, kept = {}, out = [];
     for (const e of entries) {
-      const k = e.row.map(v => String(v || '').trim().toUpperCase()).join('|'), sk = e.section + '#' + k;
+      const k = key ? key(e.row) : e.row.map(v => String(v || '').trim().toUpperCase()).join('|'), sk = e.section + '#' + k;
       seen[sk] = (seen[sk] || 0) + 1;
       if (seen[sk] > (kept[k] || 0)) { kept[k] = seen[sk]; out.push(e.row); }
     }
@@ -468,33 +468,118 @@
     }
     return head ? [head].concat(onceAcrossSections(entries)) : null;
   }
-  async function pdfRows(f) {
+  // Words on one page ({ x, end, y, size, str }, y counting up the page) become lines of cells.
+  function wordLines(n, words, lines) {
+    const rows = [];
+    for (const w of words) {
+      let row = rows.find(r => Math.abs(r.y - w.y) < w.size * 0.5);
+      if (!row) rows.push(row = { y: w.y, size: w.size, words: [] });
+      row.words.push(w);
+    }
+    rows.sort((a, b) => b.y - a.y).forEach(r => {
+      r.words.sort((a, b) => a.x - b.x);
+      // Words close together belong to the same cell ("DATE SOLD", "Blue mug").
+      const cells = [];
+      r.words.forEach(w => { const last = cells[cells.length - 1]; if (last && w.x - last.end < r.size * 0.9) { last.str += ' ' + w.str; last.end = w.end; } else cells.push({ x: w.x, end: w.end, str: w.str }); });
+      lines.push({ page: n, y: r.y, size: r.size, cells });
+    });
+  }
+  // Some store reports are a picture of the report page saved as a PDF: no text inside, only images.
+  // Those pages are read with text recognition (Tesseract) and the words go to the same table reader.
+  // The picture is sliced across pages, so a sale line can be cut in half where one page ends and the
+  // next begins. Each seam is read again with the two halves joined, and every word is taken from
+  // exactly one place: the middle of a page, or the joined seam.
+  async function ocrPdfLines(pdf, note) {
+    const { createWorker } = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js');
+    const worker = await createWorker('eng');
+    const W = 1650, SEAM = 160, EDGE = 45, words = [];
+    const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    // Common misreads of dollar amounts: "$053" for "$0.53", "S2.55" for "$2.55", "3,00" for "$3.00".
+    const money = t => /^[$S§]\d{3,6}$/.test(t) ? '$' + (Number(t.slice(1)) / 100).toFixed(2)
+      : /^[$S§]?\d{1,3},\d\d$/.test(t) ? '$' + t.replace(/^[$S§]/, '').replace(',', '.')
+      : t.replace(/^[S§](?=\d[\d,]*\.\d\d)/, '$').replace(/^(\$\d[\d,]*\.\d\d)[.,]$/, '$1');
+    let scale = 1;
+    const read = async (c, top, from, to) => {
+      const { data } = await worker.recognize(c);
+      for (const w of data.words) {
+        const t = w.text.trim(), b = w.bbox, mid = (b.y0 + b.y1) / 2;
+        if (!t || mid < from || mid >= to || /^[|_—–~'‘’"“”.,:;]+$/.test(t)) continue;
+        // Line words up by their baseline: a tall "$" or a descender moves the box, not the baseline.
+        const base = w.baseline && w.baseline.y1 > 0 ? (w.baseline.y0 + w.baseline.y1) / 2 : b.y1;
+        words.push({ x: b.x0 / scale, end: b.x1 / scale, y: -(top + base) / scale, h: (b.y1 - b.y0) / scale, str: money(t) });
+      }
+    };
+    try {
+      await worker.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+      let prev = null, offset = 0;
+      for (let n = 1; n <= pdf.numPages; n++) {
+        if (note) note('Reading page ' + n + ' of ' + pdf.numPages + '… This PDF is a picture of the report, so it takes a minute.');
+        const page = await pdf.getPage(n), v1 = page.getViewport({ scale: 1 }); scale = W / v1.width;
+        const vp = page.getViewport({ scale }), c = canvas(Math.ceil(vp.width), Math.ceil(vp.height)), ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        // Trim the white page margins so the slices of the picture meet edge to edge.
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        const ink = y => { for (let i = y * c.width * 4, e = i + c.width * 4; i < e; i += 4) if (px[i] < 235 || px[i + 1] < 235 || px[i + 2] < 235) return true; return false; };
+        let y0 = 0, y1 = c.height - 1; while (y0 < y1 && !ink(y0)) y0++; while (y1 > y0 && !ink(y1)) y1--;
+        const H = y1 - y0 + 1; if (H < 20) continue;
+        const body = canvas(c.width, H); body.getContext('2d').drawImage(c, 0, y0, c.width, H, 0, 0, c.width, H);
+        if (prev) {
+          const s1 = Math.min(SEAM, prev.height), s2 = Math.min(SEAM, H), seam = canvas(c.width, s1 + s2), g = seam.getContext('2d');
+          g.drawImage(prev, 0, prev.height - s1, c.width, s1, 0, 0, c.width, s1);
+          g.drawImage(body, 0, 0, c.width, s2, 0, s1, c.width, s2);
+          await read(seam, offset - s1, s1 - EDGE, s1 + EDGE);
+        }
+        await read(body, offset, prev ? EDGE : -1, n === pdf.numPages ? 1e9 : H - EDGE);
+        prev = body; offset += H;
+      }
+    } finally { await worker.terminate(); }
+    // One line height for the whole report; single words are too uneven to judge it by.
+    const hs = words.map(w => w.h).sort((a, b) => a - b), size = (hs[Math.floor(hs.length / 2)] || 7) * 1.35;
+    words.forEach(w => { w.size = size; });
+    const lines = []; wordLines(1, words, lines); return lines;
+  }
+  // Text recognition can misread a digit ("4" for "1"). When a row has quantity, price, discount and sale,
+  // the quantity that makes them add up wins.
+  function fixOcrRows(rows) {
+    const h = rows[0].map(hkey), q = h.indexOf('QTY'), p = h.indexOf('PRICE'), d = h.indexOf('DISCOUNT'), s = h.findIndex(x => x === 'SALE' || x === 'SALES');
+    if (q < 0 || p < 0 || s < 0) return rows;
+    const num = v => { const m = String(v || '').replace(/,/g, '').match(/\d+(\.\d+)?/); return m ? Number(m[0]) : 0; };
+    rows.slice(1).forEach(r => {
+      const sale = num(r[s]), disc = d >= 0 ? num(r[d]) : 0, read = num(r[p]);
+      // A "$" read as "1" turns "$2.00" into "12.00"; try the price without that leading 1 too.
+      const prices = [read]; const pr = String(r[p] || '').trim().replace(/[.,]$/, ''); if (/^\$?1\d+\.\d\d$/.test(pr)) prices.push(Number(pr.replace(/^\$?1/, '')));
+      for (const price of prices) {
+        const qty = Math.round((sale + disc) / price);
+        if (price > 0 && sale > 0 && qty >= 1 && Math.abs(qty * price - disc - sale) < 0.02) { r[q] = String(qty); r[p] = '$' + price.toFixed(2); break; }
+      }
+    });
+    return rows;
+  }
+  async function pdfRows(f, note) {
     const pdfjs = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.min.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.worker.min.mjs';
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
-    const lines = [];
+    let lines = [];
     for (let n = 1; n <= pdf.numPages; n++) {
-      const page = await pdf.getPage(n), tc = await page.getTextContent(), rows = [];
-      for (const it of tc.items) {
-        const str = it.str.trim(); if (!str) continue;
-        const x = it.transform[4], y = it.transform[5], size = Math.abs(it.transform[3]) || 10;
-        let row = rows.find(r => Math.abs(r.y - y) < size * 0.5);
-        if (!row) rows.push(row = { y, size, words: [] });
-        row.words.push({ x, end: x + (it.width || str.length * size * 0.5), str });
-      }
-      rows.sort((a, b) => b.y - a.y).forEach(r => {
-        r.words.sort((a, b) => a.x - b.x);
-        // Words close together belong to the same cell ("DATE SOLD", "Blue mug").
-        const cells = [];
-        r.words.forEach(w => { const last = cells[cells.length - 1]; if (last && w.x - last.end < r.size * 0.9) { last.str += ' ' + w.str; last.end = w.end; } else cells.push({ ...w }); });
-        lines.push({ page: n, y: r.y, size: r.size, cells });
-      });
+      const page = await pdf.getPage(n), tc = await page.getTextContent();
+      wordLines(n, tc.items.filter(it => it.str.trim()).map(it => {
+        const str = it.str.trim(), x = it.transform[4], size = Math.abs(it.transform[3]) || 10;
+        return { x, end: x + (it.width || str.length * size * 0.5), y: it.transform[5], size, str };
+      }), lines);
     }
     const isHead = l => { const h = l.cells.map(c => hkey(c.str)); return h.some(x => ['DETAIL', 'ITEMDESCRIPTION', 'ITEM', 'DESCRIPTION'].includes(x)) && h.some(x => ['PAYOUT', 'NETPAYOUT', 'NET', ...NET_SALE].includes(x)); };
+    // Barely any text and no table header: the pages are pictures. Read them with text recognition.
+    const ocr = !lines.some(isHead) && lines.reduce((t, l) => t + l.cells.length, 0) < pdf.numPages * 30;
+    if (ocr) lines = await ocrPdfLines(pdf, note);
     const heads = lines.filter(isHead);
     if (!heads.length) return pdfLooseRows(lines);
+    return ocr ? fixOcrRows(pdfTable(lines, heads, isHead, true)) : pdfTable(lines, heads, isHead);
+  }
+  function pdfTable(lines, heads, isHead, ocr) {
     const out = [heads[0].cells.map(c => c.str)], data = [], lone = [];
-    let cols = null, itemCol = -1, dateCol = -1, amtCol = -1, moneyAfter = 0, section = 0;
+    let cols = null, itemCol = -1, dateCol = -1, amtCol = -1, flagCol = -1, moneyAfter = 0, section = 0;
+    const under = (c, k) => k >= 0 && c.x < cols[k].end + 2 && c.end > cols[k].x - 2;
     const MONEY = /^-?\$?\d{1,5}(,\d{3})*\.\d{2}$/, DATE = /^\d{1,2}\/\d{1,2}\/\d{2,4}$|^\d{4}-\d{2}-\d{2}$/;
     const MONEY_HEADS = ['PRICE', 'DISCOUNT', 'SALE', 'SALES', 'GROSS', 'GROSSSALE', 'PAYOUT', 'NETPAYOUT', 'NET', 'COMMISSION', 'FEE', 'TAX', 'TOTAL', 'AMOUNT', ...NET_SALE];
     for (const l of lines) {
@@ -503,7 +588,7 @@
         cols = l.cells.map(c => ({ x: c.x, end: c.end }));
         const h = l.cells.map(c => hkey(c.str));
         itemCol = h.findIndex(x => ['DETAIL', 'ITEMDESCRIPTION', 'ITEM', 'DESCRIPTION'].includes(x));
-        dateCol = h.findIndex(x => ['DATESOLD', 'DATE', 'SOLDDATE'].includes(x));
+        dateCol = h.findIndex(x => ['DATESOLD', 'DATE', 'SOLDDATE'].includes(x)); flagCol = h.indexOf('FLAG');
         amtCol = h.findIndex(x => NET_SALE.includes(x)); if (amtCol < 0) amtCol = h.indexOf('NET'); if (amtCol < 0) amtCol = h.findIndex(x => ['PAYOUT', 'NETPAYOUT'].includes(x));
         moneyAfter = h.slice(amtCol + 1).filter(x => MONEY_HEADS.includes(x)).length;
         continue;
@@ -511,6 +596,8 @@
       if (!cols) continue;
       // A wrapped piece of an item name: one line of words with no numbers.
       const one = l.cells.length === 1 && l.cells[0].str;
+      // On recognised pages a lone wrapped word can belong to another column ("CHARGEBAC" / "K" under Pmt Type).
+      if (ocr && one && itemCol >= 0 && !under(l.cells[0], itemCol) && !DATE.test(one) && !MONEY.test(one)) continue;
       if (one && /[a-z]/i.test(one) && !/\b(19|20)\d\d\b|\$\d|\d\.\d\d/.test(one) && !/^(page|total|printed|report|today|yesterday|current|average|gross|net|week|month)\b/i.test(one)) { lone.push({ l, text: one }); continue; }
       const row = cols.map(() => '');
       l.cells.forEach(c => {
@@ -525,7 +612,7 @@
       if (di >= 0 && itemCol >= 0 && amtCol >= 0) {
         const money = l.cells.filter(c => MONEY.test(c.str.replace(/\s/g, '')));
         const firstMoney = l.cells.findIndex((c, i) => i > di && MONEY.test(c.str.replace(/\s/g, '')));
-        const words = l.cells.slice(di + 1, firstMoney < 0 ? undefined : firstMoney).map(c => c.str).filter(t => /[a-z]/i.test(t) && !/^(cc|cash|card|credit|debit|split|sold|refund|void)$/i.test(t));
+        const words = l.cells.slice(di + 1, firstMoney < 0 ? undefined : firstMoney).filter(c => !(under(c, flagCol) && !under(c, itemCol))).map(c => c.str).filter(t => /[a-z]/i.test(t) && !/^(cc|cash|card|credit|debit|split|sold|refund|void)$/i.test(t));
         row[itemCol] = words.join(' ');
         if (money.length > moneyAfter) row[amtCol] = money[money.length - 1 - moneyAfter].str;
         if (dateCol >= 0) row[dateCol] = l.cells[di].str;
@@ -539,8 +626,13 @@
       data.forEach(x => { const dd = Math.abs(x.l.y - l.y); if (x.sale && x.l.page === l.page && dd < d) { d = dd; best = x; } });
       if (best && d < l.size * 2.6) (l.y > best.l.y ? best.before : best.after).push(text);
     });
-    data.forEach(x => { x.row[itemCol] = [...x.before, x.row[itemCol], ...x.after].filter(Boolean).join(' '); });
-    return out.concat(onceAcrossSections(data));
+    // Recognised text often adds a stray period where a name wraps or ends ("CHARGING CORD.").
+    const piece = t => ocr ? String(t).replace(/\s*\.$/, '') : t;
+    data.forEach(x => { x.row[itemCol] = [...x.before, x.row[itemCol], ...x.after].filter(Boolean).map(piece).join(' '); });
+    // Read text can differ a little between two copies of the same sale ("BEE HAIR PIN" / "BEE HAIRPIN"),
+    // so recognised pages match copies by date and amount instead of every letter.
+    const key = ocr && dateCol >= 0 ? r => [r[dateCol], r[amtCol]].map(v => String(v || '').replace(/\s/g, '')).join('|') : null;
+    return out.concat(onceAcrossSections(data, key));
   }
   // No header row found: take any line with a dollar amount, using its date (if any) and the words as the item.
   function pdfLooseRows(lines) {
@@ -554,8 +646,8 @@
     }
     return out;
   }
-  async function fileRows(f) {
-    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') return pdfRows(f);
+  async function fileRows(f, note) {
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') return pdfRows(f, note);
     if (/\.(xlsx|xls)$/i.test(f.name)) {
       const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
       const book = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
@@ -639,7 +731,7 @@
   $('relicFile').addEventListener('change', async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     $('relicMsg').textContent = 'Reading ' + f.name + '…';
-    try { importRelic(await fileRows(f)); } catch (err) { $('relicMsg').textContent = /\.pdf$/i.test(f.name) ? 'That PDF could not be read (it may be a scanned picture). Try the CSV export, or paste the rows below.' : 'That file could not be read. Try the CSV export, or paste the rows below.'; }
+    try { importRelic(await fileRows(f, t => { $('relicMsg').textContent = t; })); } catch (err) { $('relicMsg').textContent = /\.pdf$/i.test(f.name) ? 'That PDF could not be read. A PDF that is a picture of the report needs an internet connection to read. Try again, use the CSV export, or paste the rows below.' : 'That file could not be read. Try the CSV export, or paste the rows below.'; }
   });
   $('relicPasteBtn').addEventListener('click', () => { const t = $('relicPaste').value; if (t.trim()) { importRelic(textRows(t)); $('relicPaste').value = ''; } });
   // One tap: copy the report on the store's website, then tap this. No paste box needed.
