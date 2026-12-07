@@ -622,6 +622,7 @@
       }
     }
     const cs0 = p => eCands.filter(c => c.position === p.name);
+    const cLvl = c => c.lvl != null ? c.lvl : (members.find(m => m.id === c.member_id) || {}).lvl;
     function results(e) {
       return (e.positions || []).map(p => {
         const cs = eCands.filter(c => c.position === p.name).map(c => ({ c, n: eVotes.filter(v => v.candidate_id === c.id).length })).sort((a, b) => b.n - a.n || a.c.name.localeCompare(b.c.name));
@@ -642,7 +643,7 @@
         '<div class="linkbox">' + esc(link) + '</div><div class="actions"><button type="button" class="btn small" id="eCopy">Copy link for students</button><a class="btn ghost small" href="' + esc(link) + '" target="_blank" rel="noopener">Open it</a></div>' +
         '<p class="helper" style="margin-top:12px">' + eCands.length + ' on the ballot' + (e.phase === 'voting' ? ' · <b>' + voters + '</b> students have voted' : '') + '</p>' +
         R.map(({ p, seats, cs, win, tie }) => '<div style="margin:10px 0"><b>' + esc(p.name) + '</b>' + (p.level != null ? ' <small class="helper">' + (e.term_key > cur() ? 'Level ' + p.level + ' in ' + termName(e.term_key) + ' (' + lvlName(p.level - (e.term_key - cur())) + ' now)' : 'Level ' + p.level + ' only') + '</small>' : '') + (p.volunteer ? ' <small class="helper">(volunteers — no vote)</small>' : seats > 1 ? ' <small class="helper">(top ' + seats + ')</small>' : '') +
-          (cs.length ? cs.map(x => '<div class="pay"><span>' + (e.phase === 'voting' && win.includes(x) ? '🏆 ' : '') + esc(x.c.name) + ((x.c.phone || x.c.email) ? '<br><small class="helper">' + esc([x.c.phone, x.c.email].filter(Boolean).join(' · ')) + '</small>' : '') + (x.c.statement ? '<br><small class="helper">“' + esc(x.c.statement) + '”</small>' : '') + '</span><span style="display:flex;gap:6px;align-items:center">' + (e.phase === 'voting' ? '<b>' + x.n + '</b>' : '') + '<button type="button" class="btn ghost small" data-cdel="' + x.c.id + '" aria-label="Remove">✕</button></span></div>').join('') : '<p class="helper" style="margin:2px 0">No one yet</p>') +
+          (cs.length ? cs.map(x => '<div class="pay"><span>' + (e.phase === 'voting' && win.includes(x) ? '🏆 ' : '') + esc(x.c.name) + (cLvl(x.c) != null ? ' <small class="helper">· ' + esc(lvlName(cLvl(x.c))) + '</small>' : '') + (!x.c.member_id ? ' <small style="color:var(--amber)">· not on SNA list</small>' : '') + ((x.c.phone || x.c.email) ? '<br><small class="helper">' + esc([x.c.phone, x.c.email].filter(Boolean).join(' · ')) + '</small>' : '') + (x.c.statement ? '<br><small class="helper">“' + esc(x.c.statement) + '”</small>' : '') + '</span><span style="display:flex;gap:6px;align-items:center">' + (e.phase === 'voting' ? '<b>' + x.n + '</b>' : '') + '<button type="button" class="btn ghost small" data-cdel="' + x.c.id + '" aria-label="Remove">✕</button></span></div>').join('') : '<p class="helper" style="margin:2px 0">No one yet</p>') +
           (tie && e.phase === 'voting' ? '<small style="color:var(--amber)">Tie for the last spot — you\'ll pick when you finish.</small>' : '') + '</div>').join('') +
         '<div class="actions"><button type="button" class="btn ghost small" id="eAddC">➕ Add someone to the ballot</button><button type="button" class="btn ghost small" id="eRef">↻ Refresh</button></div>' +
         '<div class="actions">' + (e.phase === 'nominations' ? '<button type="button" class="btn" id="eVote">Close sign-ups and open voting</button>' : '<button type="button" class="btn" id="eDone">Close voting and see winners</button>') + '<button type="button" class="btn ghost small" id="eDel">Delete election</button></div></div>';
@@ -666,7 +667,7 @@
         $('acS').onclick = async () => {
           const m = members.find(x => x.id === $('acW').value); if (!m) { toast('Pick a student.'); return; }
           const nm = (m.name.split(',')[1] || '').trim() + ' ' + m.name.split(',')[0].replace(/\s*\(.*?\)/g, '').trim();
-          const r = await sb.from('dues_candidates').insert({ owner: user.id, election_id: e.id, member_id: m.id, position: $('acP').value, name: nm.trim() }).select().single();
+          const r = await sb.from('dues_candidates').insert({ owner: user.id, election_id: e.id, member_id: m.id, position: $('acP').value, name: nm.trim(), lvl: m.lvl }).select().single();
           if (r.error) { toast(/duplicate/.test(r.error.message) ? 'Already on the ballot for that position.' : r.error.message); return; }
           eCands.push(r.data); close(); draw();
         };
