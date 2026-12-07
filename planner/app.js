@@ -3721,7 +3721,27 @@ function trackButtons(d) {
   return '<div class="trackrow"><a class="trackh" href="#track">Track</a>' + ts.map(t => '<button type="button" class="trk' + (loggedOn(t.id, d) ? ' on' : '') + '" data-trk="' + esc(t.id) + '" data-trkd="' + d + '" title="' + esc(t.name) + '"><span>' + t.icon + '</span><small>' + esc(t.name.replace(/’s period$/, '')) + '</small></button>').join('') + '</div>';
 }
 function wireTrack(root, after) {
-  root.querySelectorAll('[data-trk]').forEach(b => b.onclick = e => { e.stopPropagation(); toggleTrack(b.dataset.trk, b.dataset.trkd); b.classList.add('pop'); setTimeout(after || route, 200); });
+  root.querySelectorAll('[data-trk]').forEach(b => b.onclick = e => { e.stopPropagation(); askTrackDate(b.dataset.trk, b.dataset.trkd, after); });
+}
+// Tapping a quick-log button asks which day (starts on the day you were looking at).
+function askTrackDate(id, d, after) {
+  const t = trackers().find(x => x.id === id); if (!t) return;
+  const tdy = today(), start = d && d <= tdy ? d : tdy;
+  openModal('<h2>' + t.icon + ' ' + esc(t.name) + '</h2><label>Which day?<input type="date" id="tdDate" value="' + start + '" max="' + tdy + '"></label>' +
+    '<div class="row-actions tight"><button type="button" class="ghost small" data-tdq="0">Today</button><button type="button" class="ghost small" data-tdq="-1">Yesterday</button><button type="button" class="ghost small" data-tdq="-2">2 days ago</button></div>' +
+    '<p class="helper" id="tdNote"></p>' +
+    '<div class="row-actions"><button type="button" id="tdGo">Log it</button><button type="button" class="ghost" id="tdCancel">Cancel</button></div>');
+  const inp = $('tdDate');
+  const sync = () => { const on = inp.value && loggedOn(id, inp.value); $('tdGo').textContent = on ? 'Remove it' : 'Log it'; $('tdGo').className = on ? 'danger' : ''; $('tdNote').textContent = inp.value ? (on ? 'Already logged for ' : 'Log for ') + fmtDate(inp.value, 'long') + '.' : 'Pick a day.'; };
+  inp.oninput = inp.onchange = sync;
+  document.querySelectorAll('[data-tdq]').forEach(b => b.onclick = () => { inp.value = addDays(tdy, +b.dataset.tdq); sync(); });
+  $('tdCancel').onclick = closeModal;
+  $('tdGo').onclick = () => {
+    const day = inp.value; if (!day) { toast('Pick a day.'); return; }
+    if (day > tdy) { toast('Pick today or an earlier day.'); return; }
+    toggleTrack(id, day); closeModal(); (after || route)();
+  };
+  sync();
 }
 function viewTrack() {
   const ts = trackers(), tdy = today();
