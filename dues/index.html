@@ -634,7 +634,7 @@
       if (elections === null) { loadElection().then(() => { if (mode === 'election') draw(); }); return '<div class="card"><p class="helper">Loading election…</p></div>'; }
       const e = elections[0];
       if (!e || e.phase === 'closed') return '<div class="card"><h2>🗳 Officer election</h2><p class="helper">' + (e ? 'Last election: ' + esc(e.title) + ' (closed).' : 'Students run for a position, then vote, all from one link.') + '</p><button type="button" class="btn" id="eNew">🗳 Start an officer election</button>' + (e ? ' <button type="button" class="btn ghost" id="eOld">See last results</button>' : '') + '</div>';
-      const voters = new Set(eVotes.map(v => v.member_id)).size, link = electBase + e.token;
+      const voters = new Set(eVotes.map(v => v.member_id || (v.email || "").toLowerCase())).size, link = electBase + e.token;
       const steps = [['nominations', '1. Students sign up to run'], ['voting', '2. Voting'], ['closed', '3. Results']];
       const R = results(e);
       return '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:0">🗳 ' + esc(e.title) + '</h2><span class="tag paid">' + (e.phase === 'nominations' ? 'Sign-ups open' : 'Voting open') + '</span></div>' +
@@ -723,7 +723,7 @@
     }
     // Results; ties are settled by you. Then winners become the officers.
     function finishElection(e, viewOnly) {
-      const R = results(e), voters = new Set(eVotes.map(v => v.member_id)).size;
+      const R = results(e), voters = new Set(eVotes.map(v => v.member_id || (v.email || "").toLowerCase())).size;
       open('<h2>🏆 ' + esc(e.title) + '</h2><p class="helper">' + voters + ' students voted.' + (viewOnly ? '' : ' Check the winners, settle any ties, then make them your officers.') + '</p>' +
         R.map(({ p, seats, cs, win, tie }, i) => '<div class="card"><b>' + esc(p.name) + '</b>' + (p.volunteer ? ' <small class="helper">(volunteers — no vote)</small>' : seats > 1 ? ' <small class="helper">(top ' + seats + ')</small>' : '') +
           (cs.length ? cs.map(x => '<label style="display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--ink);font-weight:400"><input type="checkbox" data-win="' + i + '" value="' + x.c.id + '"' + (win.includes(x) ? ' checked' : '') + (viewOnly ? ' disabled' : '') + ' style="width:auto"><span style="flex:1">' + esc(x.c.name) + '</span><b>' + x.n + '</b></label>').join('') : '<p class="helper">No one ran.</p>') +
@@ -992,7 +992,7 @@
       let elHtml = '';
       for (const e of els) {
         const [c, v] = await Promise.all([sb.from('dues_candidates').select('*').eq('election_id', e.id), sb.from('dues_votes').select('*').eq('election_id', e.id)]);
-        const C = c.data || [], V = v.data || [], voters = new Set(V.map(x => x.member_id)).size;
+        const C = c.data || [], V = v.data || [], voters = new Set(V.map(x => x.member_id || (x.email || "").toLowerCase())).size;
         elHtml += '<p><b>' + esc(e.title) + '</b> · ' + (e.phase === 'closed' ? 'closed' : e.phase === 'voting' ? 'voting open' : 'sign-ups open') + ' · ' + C.length + ' on the ballot · ' + voters + ' voted</p><table>' + (e.positions || []).map(p => { const cs = C.filter(x => x.position === p.name).map(x => ({ x, n: V.filter(y => y.candidate_id === x.id).length })).sort((a, b) => b.n - a.n); return '<tr><td>' + esc(p.name) + '</td><td>' + (cs.length ? cs.map(y => esc(y.x.name) + (p.volunteer ? '' : ' (' + y.n + ')')).join(', ') : '<span class="sub">no one</span>') + '</td></tr>'; }).join('') + '</table>';
       }
       // cords
