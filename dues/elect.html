@@ -54,7 +54,7 @@
       '<label>Your level this semester<select id="v"><option value="">Pick your level…</option>' + LEVELS.map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('') + '</select></label>';
     const contact = () => '<div class="grid2"><label>Cell phone<input id="ph" type="tel" autocomplete="tel" placeholder="479-555-1234"></label><label>ATU email<input id="em" type="email" autocomplete="email" placeholder="you@atu.edu"></label></div>';
     const contactBad = () => !/^[^\s@]+@atu\.edu$/i.test($('em').value.trim()) ? 'Enter your ATU email (ending in @atu.edu).' : $('ph').value.replace(/\D/g, '').length < 10 ? 'Enter your cell phone number with area code.' : '';
-    const me = () => ({ p_first: $('f').value.trim(), p_last: $('l').value.trim(), p_lvl: $('v').value === '' ? null : Number($('v').value) });
+    const me = () => ({ p_token: token, p_first: $('f').value.trim(), p_last: $('l').value.trim(), p_lvl: $('v').value === '' ? null : Number($('v').value) });
     const lvlOf = c => { const f = LEVELS.find(([k]) => c.lvl != null && Number(k) === Number(c.lvl)); return f ? ' (' + f[1] + ')' : ''; };
     const note = (ok, text) => '<div class="msg ' + (ok ? 'ok' : 'bad') + '">' + esc(text) + '</div>';
     if (!/^[0-9a-f]{32}$/.test(token)) { show('<div class="card"><p>This link isn\'t complete. Ask an SNA officer for it again.</p></div>'); return; }
