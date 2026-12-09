@@ -77,6 +77,7 @@
           '<div class="note"><b>Dues: ' + (Number(d.amount) > 0 ? money(d.amount) + ' per semester' : 'see an officer') + '</b>' + (d.pay_info ? '<br>Pay with ' + esc(d.pay_info.replace(/^./, c => c.toLowerCase())) : '') + '</div>' +
           (e ? tile('elect.html?t=' + encodeURIComponent(e.token), '🗳', e.phase === 'voting' ? 'Vote for SNA officers' : 'Run for an SNA office', esc(e.title) + (e.phase === 'voting' ? ' · voting is open now' : ' · sign-ups are open now'), true) : '') +
           tile('paid.html?t=' + token, '💵', 'Dues paid list', 'Check that you\'re marked paid for ' + esc(d.term)) +
+          tile('points.html?t=' + token, '📝', 'My SNA points', 'Add activities & donations · see your running total') +
           tile('cords.html?t=' + token, '🎓', 'Graduation cords points', 'Your points by level · 5 points = free cords') +
           (offs.length ? '<h2>Your SNA officers</h2><div class="list">' + offs.map(o => '<div class="row"><span>' + esc(o.name) + '</span><span class="role" style="text-align:right">' + esc(o.role) + '</span></div>').join('') + '</div>' : '') +
           '<p class="muted" style="margin-top:18px">Questions? Email Dr. Escobar at <a href="mailto:sescobar@atu.edu?subject=SNA">sescobar@atu.edu</a>.</p>';

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ATU SNA · My Points</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#046A38">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-mobile-web-app-title" content="ATU SNA">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <style>
+    :root { --green: #046A38; --gold: #FFC72C; --gold-soft: #fff4d1; --bg: #f5f7f4; --card: #fff; --ink: #1c2a22; --muted: #5f6f66; --line: #dfe6e1; --red: #a43c2c; --red-soft: #fbe9e5; --green-soft: #e3f2e9; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f1712; --card: #17221b; --ink: #e9f1ec; --muted: #9fb3a7; --line: #26362c; --gold-soft: #3a3012; --red-soft: #3b1f1a; --green-soft: #173323; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    header { position: relative; background: var(--green); color: #fff; text-align: center; padding: calc(30px + env(safe-area-inset-top)) 16px 20px; border-bottom: 6px solid var(--gold); }
+    header h1 { margin: 0; font-size: 2rem; letter-spacing: .04em; }
+    header h1 span { color: var(--gold); }
+    header p { margin: 4px 0 0; font-weight: 600; }
+    main { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
+    h2 { margin: 0 0 6px; font-size: 1.1rem; color: var(--green); }
+    @media (prefers-color-scheme: dark) { h2 { color: var(--gold); } }
+    label { display: block; font-size: .88rem; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
+    input, select, textarea { width: 100%; font: inherit; padding: 11px 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+    input:focus, select:focus { outline: none; border-color: var(--gold); }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn { border: 0; border-radius: 12px; background: var(--green); color: #fff; padding: 14px 18px; font: inherit; font-weight: 700; width: 100%; margin-top: 14px; cursor: pointer; }
+    .btn.gold { background: var(--gold); color: #1c2a22; }
+    .btn.ghost { background: none; border: 2px solid var(--line); color: var(--ink); }
+    .btn:disabled { opacity: .5; }
+    .msg { border-radius: 12px; padding: 12px 14px; margin: 12px 0; font-weight: 600; }
+    .msg.ok { background: var(--green-soft); color: var(--green); }
+    .msg.bad { background: var(--red-soft); color: var(--red); }
+    .note { background: var(--gold-soft); border-left: 5px solid var(--gold); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+    .muted { color: var(--muted); font-size: .9rem; }
+    .muted a, .note a { color: var(--green); font-weight: 700; }
+    .total { display: flex; align-items: baseline; gap: 8px; }
+    .total b { font-size: 2.6rem; color: var(--green); line-height: 1; }
+    @media (prefers-color-scheme: dark) { .total b { color: var(--gold); } }
+    .bar { height: 12px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 10px 0 4px; }
+    .bar i { display: block; height: 100%; background: var(--gold); border-radius: 99px; }
+    .item { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .item:first-child { border-top: 0; }
+    .tag { font-size: .75rem; font-weight: 800; border-radius: 99px; padding: 3px 10px; white-space: nowrap; align-self: center; }
+    .tag.approved { background: var(--gold); color: #1c2a22; }
+    .tag.pending { background: var(--line); color: var(--ink); }
+    .tag.denied { background: var(--red-soft); color: var(--red); }
+    .brk { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: .92rem; margin-top: 8px; }
+    .brk span:nth-child(even) { text-align: right; font-weight: 700; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header><a id="home" href="#" style="position:absolute;left:14px;top:calc(8px + env(safe-area-inset-top));color:#fff;text-decoration:none;font-weight:700;font-size:.85rem;opacity:.9">‹ SNA home</a><h1>ATU <span>SNA</span></h1><p id="sub">My SNA points</p></header>
+  <main id="view"><p class="muted">Loading…</p></main>
+  <script src="config.js"></script>
+  <script>
+  // Students log SNA activities and donations, a faculty member approves each one,
+  // the page keeps a running total, and the student finalizes it for Dr. Escobar's approval.
+  (function () {
+    const CFG = window.DUES_CONFIG.sync, $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const r2 = n => Math.round(n * 100) / 100;
+    const token = new URLSearchParams(location.search).get('t') || '';
+    const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    const notify = () => { try { fetch(CFG.url + '/functions/v1/sna-points-notify', { method: 'POST', keepalive: true, headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}); } catch (e) {} };
+    const note = (ok, text) => '<div class="msg ' + (ok ? 'ok' : 'bad') + '">' + esc(text) + '</div>';
+    const MAIL = '<a href="mailto:sescobar@atu.edu?subject=SNA%20points">sescobar@atu.edu</a>';
+    if (/^[0-9a-f]{32}$/.test(token)) $('home').href = 'students.html?t=' + token; else $('home').hidden = true;
+    if (!/^[0-9a-f]{32}$/.test(token)) { $('view').innerHTML = '<div class="card">This link isn\'t complete. Ask an SNA officer for it again.</div>'; return; }
+
+    // The points form's rules (Fall 2026 form).
+    const KINDS = {
+      activity: { label: 'SNA activity worked', rate: '0.1 point per hour', what: 'Activity', ph: 'e.g. Health fair booth', unit: 'hours' },
+      outside: { label: 'Volunteering outside SNA', rate: '0.1 point per hour · up to 0.3 (3 hours)', what: 'Where you volunteered', ph: 'e.g. Food bank', unit: 'hours' },
+      items: { label: 'Item donation', rate: '$10 of items = 0.1 point · up to 1 point', what: 'Organization', ph: 'Pick or type', unit: 'amount', orgs: true },
+      blood: { label: 'Blood or plasma donation', rate: '0.5 point each successful donation (attempts don\'t count)', what: 'Where', ph: 'e.g. Arkansas Blood Institute', unit: 'qty' },
+      recognition: { label: 'Worked Recognition Ceremony', rate: '0.2 point per hour', what: 'Which ceremony', ph: 'e.g. Spring 2026 ceremony', unit: 'hours' },
+      officer: { label: 'SNA officer / committee chair', rate: '1 point for holding the position and attending meetings', what: 'Position', ph: 'e.g. Level 2 Representative', unit: 'none' }
+    };
+    const ORGS = ['Choices Pregnancy Center', 'Main Street Mission', 'Russ Bus'];
+    function calc(items) {
+      const ok = items.filter(x => x.status === 'approved'), sum = (k, f) => ok.filter(x => x.kind === k).reduce((t, x) => t + Number(x[f] || 0), 0);
+      const parts = [
+        ['Officer / committee chair', ok.some(x => x.kind === 'officer') ? 1 : 0],
+        ['Recognition ceremony', 0.2 * sum('recognition', 'hours')],
+        ['SNA activities', 0.1 * sum('activity', 'hours')],
+        ['Volunteering outside SNA', Math.min(0.3, 0.1 * sum('outside', 'hours'))],
+        ['Blood / plasma', 0.5 * sum('blood', 'qty')],
+        ['Item donations', Math.min(1, 0.1 * Math.floor(sum('items', 'amount') / 10))]
+      ].map(([l, v]) => [l, r2(v)]);
+      const raw = r2(parts.reduce((t, p) => t + p[1], 0));
+      return { parts, raw, total: Math.min(2, raw) };
+    }
+    const detail = x => x.kind === 'items' ? '$' + Number(x.amount) : x.kind === 'blood' ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : Number(x.hours) + ' hr';
+    const STATUS = { approved: 'APPROVED', pending: 'WAITING', denied: 'NOT APPROVED' };
+
+    let info, mine = null, email = '';
+    rpc('dues_points_info', { p_token: token }).then(d => {
+      if (!d) { $('view').innerHTML = '<div class="card">This link no longer works. Ask an SNA officer for the new one.</div>'; return; }
+      info = d; $('sub').textContent = 'My SNA points · ' + d.term;
+      $('view').innerHTML =
+        '<div class="note"><b>Up to 2 SNA points this semester.</b> Add each activity or donation, and the faculty member you pick approves it. When you\'re done, tap <b>Finalize my points</b> to send your total to Dr. Escobar.</div>' +
+        '<div class="card"><h2>👋 Who are you?</h2>' +
+        '<div class="grid2"><label>First name<input id="f" autocomplete="given-name" autocapitalize="words"></label><label>Last name<input id="l" autocomplete="family-name" autocapitalize="words"></label></div>' +
+        '<div class="grid2"><label>Your level now<select id="v"><option value="">Pick…</option>' + [0, 1, 2, 3, 4].map(l => '<option value="' + l + '">Level ' + l + '</option>').join('') + '</select></label>' +
+        '<label>ATU email<input id="em" type="email" autocomplete="email" inputmode="email" placeholder="you@atu.edu"></label></div>' +
+        '<button type="button" class="btn ghost" id="see">📊 See my running total</button><div id="whoMsg"></div></div>' +
+        '<div id="mine"></div>' +
+        '<div class="card" id="addCard"><h2>➕ Add an activity or donation</h2>' +
+        '<label>What kind?<select id="k"><option value="">Pick one…</option>' + Object.entries(KINDS).map(([k, v]) => '<option value="' + k + '">' + esc(v.label) + '</option>').join('') + '</select></label>' +
+        '<p class="muted" id="rate" style="margin:6px 0 0"></p><div id="fields"></div>' +
+        '<label>Send to this faculty member for approval<select id="fac"><option value="">Pick…</option>' + d.faculty.map(a => '<option value="' + a.id + '">' + esc(a.name) + '</option>').join('') + '</select></label>' +
+        '<button type="button" class="btn" id="send">Send for approval</button><div id="out"></div></div>' +
+        '<p class="muted">SNA dues must be paid to receive points. Questions? Email Dr. Escobar at ' + MAIL + '.</p>';
+      $('k').onchange = fields; fields();
+      $('see').onclick = () => { const e = whoBad(true); if (e) { $('whoMsg').innerHTML = note(false, e); return; } $('whoMsg').innerHTML = ''; load(); };
+      $('send').onclick = send;
+    }).catch(() => { $('view').innerHTML = '<div class="card">Couldn\'t load right now. Please try again in a minute.</div>'; });
+
+    function fields() {
+      const k = KINDS[$('k').value];
+      $('rate').textContent = k ? k.rate : '';
+      if (!k) { $('fields').innerHTML = ''; return; }
+      $('fields').innerHTML = '<label>' + esc(k.what) + '<input id="w" maxlength="120" placeholder="' + esc(k.ph) + '"' + (k.orgs ? ' list="orgs"' : '') + '></label>' + (k.orgs ? '<datalist id="orgs">' + ORGS.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist><p class="muted" style="margin:4px 0 0">Approved: ' + ORGS.join(', ') + '. Others need Dr. DuBose\'s approval.</p>' : '') +
+        '<div class="grid2"><label>Date<input id="dt" type="date"></label>' +
+        (k.unit === 'hours' ? '<label>Hours<input id="n" inputmode="decimal" placeholder="e.g. 2.5"></label>' : k.unit === 'amount' ? '<label>Value of items ($)<input id="n" inputmode="decimal" placeholder="e.g. 25"></label>' : k.unit === 'qty' ? '<label>How many donations<input id="n" inputmode="numeric" value="1"></label>' : '<span></span>') + '</div>' +
+        (k.unit === 'none' ? '' : '<label>Proof (who signed, or receipt)<input id="pf" maxlength="160" placeholder="' + (k.unit === 'amount' ? 'e.g. Walmart receipt 3/14' : 'e.g. Signed by Dr. Smith') + '"></label>');
+    }
+    function whoBad(emailOnly) {
+      email = $('em').value.trim().toLowerCase();
+      if (!/^[^\s@]+@atu\.edu$/i.test(email)) return 'Enter your ATU email (ending in @atu.edu).';
+      if (emailOnly) return '';
+      if (!$('f').value.trim() || !$('l').value.trim() || $('v').value === '') return 'Fill in your first name, last name and level at the top.';
+      return '';
+    }
+    async function load() {
+      try { mine = await rpc('dues_points_mine', { p_token: token, p_email: email }); } catch (e) { $('mine').innerHTML = note(false, 'Couldn\'t load your points. Try again.'); return; }
+      drawMine();
+    }
+    function drawMine() {
+      if (!mine) return;
+      const items = mine.items || [], c = calc(items), wait = items.filter(x => x.status === 'pending'), fin = mine.final;
+      const locked = fin && (fin.status === 'pending' || fin.status === 'approved');
+      $('addCard').hidden = locked;
+      $('mine').innerHTML = '<div class="card"><h2>📊 My running total · ' + esc(mine.term) + '</h2>' +
+        '<div class="total"><b>' + c.total + '</b><span class="muted">of 2 points approved</span></div><div class="bar"><i style="width:' + Math.min(100, c.total / 2 * 100) + '%"></i></div>' +
+        (c.raw > 2 ? '<p class="muted" style="margin:4px 0">You\'ve earned ' + c.raw + ', but 2 is the most per semester.</p>' : '') +
+        (wait.length ? '<p class="muted" style="margin:4px 0">⏳ ' + wait.length + ' waiting for faculty approval.</p>' : '') +
+        '<div class="brk">' + c.parts.filter(p => p[1] > 0).map(p => '<span>' + esc(p[0]) + '</span><span>' + p[1] + '</span>').join('') + '</div>' +
+        (items.length ? '<div style="margin-top:10px">' + items.map(x => '<div class="item"><span><b>' + esc(KINDS[x.kind].label) + '</b>' + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · ' + esc(detail(x)) : '') + '<br><span class="muted">' + (x.date ? esc(new Date(x.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' })) + ' · ' : '') + (x.by ? 'to ' + esc(x.by) : '') + (x.note ? ' · “' + esc(x.note) + '”' : '') + '</span></span><span class="tag ' + x.status + '">' + STATUS[x.status] + '</span></div>').join('') + '</div>' : '<p class="muted">Nothing added yet this semester.</p>') +
+        (fin && fin.status === 'approved' ? '<div class="msg ok">✅ Final: ' + Number(fin.total) + (Number(fin.total) === 1 ? ' point' : ' points') + ' approved by Dr. Escobar.</div>'
+          : fin && fin.status === 'pending' ? '<div class="msg ok">📨 Sent to Dr. Escobar for final approval (' + Number(fin.total) + (Number(fin.total) === 1 ? ' point' : ' points') + ').</div>'
+          : (fin && fin.status === 'denied' ? '<div class="msg bad">Dr. Escobar sent your points back' + (fin.note ? ': “' + esc(fin.note) + '”' : '.') + ' Fix it, then finalize again.</div>' : '') +
+            '<button type="button" class="btn gold" id="fin"' + (c.total > 0 ? '' : ' disabled') + '>✅ Finalize my points (' + c.total + ')</button><p class="muted" style="margin:6px 0 0">Only tap this when you\'re done for the semester. After you finalize, you can\'t add more.</p>') +
+        '<div id="finMsg"></div></div>';
+      if ($('fin')) $('fin').onclick = finalize;
+    }
+    async function finalize() {
+      const items = mine.items || [], c = calc(items), wait = items.filter(x => x.status === 'pending').length;
+      if (!confirm('Send ' + c.total + ' points to Dr. Escobar for final approval?' + (wait ? '\n\n' + wait + ' item' + (wait > 1 ? 's are' : ' is') + ' still waiting for faculty approval and won\'t count.' : '') + '\n\nYou can\'t add more after this.')) return;
+      $('fin').disabled = true;
+      try { const r = await rpc('dues_points_finalize', { p_token: token, p_email: email }); if (r.ok) { notify(); await load(); } $('finMsg').innerHTML = note(r.ok, r.msg); }
+      catch (e) { $('finMsg').innerHTML = note(false, 'Something went wrong. Please try again.'); $('fin').disabled = false; }
+    }
+    async function send() {
+      const bad = whoBad(); if (bad) { $('out').innerHTML = note(false, bad); return; }
+      const kind = $('k').value, k = KINDS[kind];
+      if (!k) { $('out').innerHTML = note(false, 'Pick what kind.'); return; }
+      const n = $('n') ? Number($('n').value.replace(/[$,]/g, '')) : 0;
+      if (k.unit !== 'none' && !(n > 0)) { $('out').innerHTML = note(false, k.unit === 'amount' ? 'Enter the value of the items.' : k.unit === 'qty' ? 'Enter how many donations.' : 'Enter your hours.'); return; }
+      if (!$('w').value.trim()) { $('out').innerHTML = note(false, 'Fill in ' + k.what.toLowerCase() + '.'); return; }
+      if (!$('fac').value) { $('out').innerHTML = note(false, 'Pick the faculty member who will approve it.'); return; }
+      const item = { kind, what: $('w').value.trim(), date: $('dt').value, proof: $('pf') ? $('pf').value.trim() : '' };
+      if (k.unit === 'hours') item.hours = n; else if (k.unit === 'amount') item.amount = n; else if (k.unit === 'qty') item.qty = Math.round(n);
+      $('send').disabled = true;
+      try {
+        const r = await rpc('dues_points_submit', { p_token: token, p_first: $('f').value.trim(), p_last: $('l').value.trim(), p_lvl: Number($('v').value), p_email: email, p_approver: $('fac').value, p_items: [item] });
+        $('out').innerHTML = note(r.ok, r.msg);
+        if (r.ok) { notify(); $('k').value = ''; fields(); await load(); }
+      } catch (e) { $('out').innerHTML = note(false, 'Something went wrong. Please try again.'); }
+      $('send').disabled = false;
+    }
+  })();
+  </script>
+</body>
+</html>
