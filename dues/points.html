@@ -97,7 +97,7 @@
 
     // The SNA Points Form, as a checklist. Activities can make up all 2 points; item donations up to 1.
     const KINDS = {
-      officer: { group: 'act', label: 'SNA executive / committee chair position', rate: '1 point for holding the position and attending meetings', what: 'Your position', ph: 'e.g. Level 2 Representative', unit: 'none' },
+      officer: { group: 'pos', label: 'I hold an SNA executive or committee chair position', rate: '1 point for holding the position and attending meetings · no proof required', what: 'Your position', ph: 'Type your position', unit: 'none', positions: true },
       recognition: { group: 'act', label: 'Worked Recognition Ceremony', rate: '0.2 point per hour', what: 'Which ceremony', ph: 'e.g. Fall 2026 ceremony', unit: 'hours' },
       activity: { group: 'act', label: 'SNA activity worked', rate: '0.1 point per hour', what: 'Activity', ph: 'Type the activity', unit: 'hours', list: true },
       outside: { group: 'act', label: 'Volunteering outside SNA', rate: '0.1 point per hour · up to 0.3 point (3 hours)', what: 'Where you volunteered', ph: 'e.g. River Valley food bank', unit: 'hours' },
@@ -259,8 +259,10 @@
 
     function addCard() {
       const pick = (k, v) => '<label class="pick' + (kind === k ? ' on' : '') + '"><input type="radio" name="kind" value="' + k + '"' + (kind === k ? ' checked' : '') + '><span><b>' + esc(v.label) + '</b><span class="pts">' + esc(v.rate) + '</span></span></label>';
+      const officerSent = (me.items || []).find(x => x.kind === 'officer' && x.status !== 'denied');
       return '<div class="card" id="addCard"><h2>➕ Add an activity or donation</h2><p class="muted" style="margin:0">From the SNA Points Form. Check what you did. Activities can earn all 2 points; donations can earn up to 1.</p>' +
         (me.paid ? '' : '<div class="note">' + DUES_REMINDER + '</div>') +
+        '<div class="group">⭐ SNA position</div>' + (officerSent ? '<p class="muted" style="margin:6px 2px">✓ You already sent your position this semester (' + esc(officerSent.what) + ').</p>' : pick('officer', KINDS.officer)) +
         '<div class="group">Activities</div>' + Object.entries(KINDS).filter(([, v]) => v.group === 'act').map(([k, v]) => pick(k, v)).join('') +
         '<div class="group">Donations</div>' + Object.entries(KINDS).filter(([, v]) => v.group === 'don').map(([k, v]) => pick(k, v)).join('') +
         '<div id="fields"></div>' +
@@ -270,13 +272,14 @@
     function fields() {
       const k = KINDS[kind];
       if (!k) { $('fields').innerHTML = ''; return; }
-      const acts = (me.activities || []).filter(Boolean);
+      const acts = (k.positions ? me.positions || [] : me.activities || []).filter(Boolean);
+      if (k.positions && me.role) me.role.split(' · ').forEach(r => { if (!acts.includes(r)) acts.unshift(r); });
       $('fields').innerHTML = '<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:4px">' +
-        (k.list && acts.length ? '<label>' + esc(k.what) + '<select id="ws">' + acts.map(a => '<option>' + esc(a) + '</option>').join('') + '<option value="">Other (type it)</option></select></label><input id="w" maxlength="120" placeholder="Type the activity" style="margin-top:6px" hidden>'
+        ((k.list || k.positions) && acts.length ? '<label>' + esc(k.what) + '<select id="ws">' + (k.positions && !me.role ? '<option value="-">Pick your position…</option>' : '') + acts.map(a => '<option' + (k.positions && me.role && me.role.split(' · ')[0] === a ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '<option value="">Other (type it)</option></select></label>' + (k.positions && me.role ? '<p class="muted" style="margin:4px 0 0">The SNA list shows you as <b>' + esc(me.role) + '</b>.</p>' : '') + '<input id="w" maxlength="120" placeholder="' + esc(k.ph) + '" style="margin-top:6px" hidden>'
           : '<label>' + esc(k.what) + '<input id="w" maxlength="120" placeholder="' + esc(k.ph) + '"' + (k.orgs ? ' list="orgs"' : '') + '></label>') +
         (k.orgs ? '<datalist id="orgs">' + ORGS.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist><p class="muted" style="margin:4px 0 0">Approved: ' + ORGS.join(', ') + '. Others need Dr. DuBose\'s approval.</p>' : '') +
-        '<div class="grid2"><label>Date<input id="dt" type="date"></label>' +
-        (k.unit === 'hours' ? '<label>Hours<input id="n" inputmode="decimal" placeholder="e.g. 2.5"></label>' : k.unit === 'amount' ? '<label>Value of items ($)<input id="n" inputmode="decimal" placeholder="e.g. 25"></label>' : k.unit === 'qty' ? '<label>How many donations<input id="n" inputmode="numeric" value="1"></label>' : '<span></span>') + '</div>' +
+        (k.unit === 'none' ? '<input id="dt" type="hidden">' : '<div class="grid2"><label>Date<input id="dt" type="date"></label>') +
+        (k.unit === 'hours' ? '<label>Hours<input id="n" inputmode="decimal" placeholder="e.g. 2.5"></label>' : k.unit === 'amount' ? '<label>Value of items ($)<input id="n" inputmode="decimal" placeholder="e.g. 25"></label>' : k.unit === 'qty' ? '<label>How many donations<input id="n" inputmode="numeric" value="1"></label>' : '') + (k.unit === 'none' ? '' : '</div>') +
         '<label>' + (k.proof || 'Proof (optional)') + ' — photos or documents<input id="pf" type="file" accept="image/*,application/pdf,.doc,.docx" multiple></label>' +
         '<label>Who signed or other details (optional)<input id="pt" maxlength="160" placeholder="e.g. Signed by Dr. Smith"></label></div>';
       if ($('ws')) $('ws').onchange = () => { $('w').hidden = $('ws').value !== ''; if (!$('w').hidden) $('w').focus(); };
@@ -289,10 +292,10 @@
     async function send() {
       const out = $('out'), k = KINDS[kind];
       if (!k) { out.innerHTML = note(false, 'Check the activity or donation you did.'); return; }
-      const what = $('ws') && $('ws').value ? $('ws').value : $('w').value.trim();
+      const what = $('ws') && $('ws').value && $('ws').value !== '-' ? $('ws').value : $('w').value.trim();
       const n = $('n') ? Number($('n').value.replace(/[$,\s]/g, '')) : 0;
       const files = [...$('pf').files];
-      if (!what) { out.innerHTML = note(false, 'Fill in ' + k.what.toLowerCase() + '.'); return; }
+      if (!what) { out.innerHTML = note(false, kind === 'officer' ? 'Pick your position.' : 'Fill in ' + k.what.toLowerCase() + '.'); return; }
       if (k.unit !== 'none' && !(n > 0)) { out.innerHTML = note(false, k.unit === 'amount' ? 'Enter the value of the items.' : k.unit === 'qty' ? 'Enter how many donations.' : 'Enter your hours.'); return; }
       if (kind === 'items' && !files.length) { out.innerHTML = note(false, 'Add a photo of your donation receipt.'); return; }
       if (files.length > 5) { out.innerHTML = note(false, 'Add 5 files or fewer.'); return; }
