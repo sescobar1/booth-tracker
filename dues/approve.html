@@ -106,6 +106,7 @@
       });
     }
     load();
+    try { rpc('dues_faculty_seen', { p_ftoken: ft }).catch(() => {}); } catch (e) {}
   })();
   </script>
 </body>
