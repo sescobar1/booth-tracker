@@ -9,6 +9,8 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <meta name="apple-mobile-web-app-title" content="ATU SNA">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="student.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <style>
     :root { --green: #046A38; --green-dark: #034d29; --gold: #FFC72C; --gold-soft: #fff4d1; --bg: #f5f7f4; --card: #fff; --ink: #1c2a22; --muted: #5f6f66; --line: #dfe6e1; }
     @media (prefers-color-scheme: dark) { :root { --bg: #0f1712; --card: #17221b; --ink: #e9f1ec; --muted: #9fb3a7; --line: #26362c; --gold-soft: #3a3012; } }
@@ -62,7 +64,9 @@
     const CFG = window.DUES_CONFIG.sync, $ = id => document.getElementById(id);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     const money = n => '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2).replace(/\.00$/, '');
-    const token = new URLSearchParams(location.search).get('t') || '';
+    let token = new URLSearchParams(location.search).get('t') || '';
+    try { if (/^[0-9a-f]{32}$/.test(token)) localStorage.setItem('snaToken', token); else token = localStorage.getItem('snaToken') || ''; } catch (e) {}
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('student-sw.js').catch(() => {});
     const ORDER = ['vice president', 'president', 'secretary', 'treasurer', 'level 0', 'level 1', 'level 2', 'level 3', 'level 4', 'fundraising', 'curriculum', 'welfare', 'recognition'];
     const rank = r => { const s = String(r).toLowerCase(), i = ORDER.findIndex(x => s.includes(x)); return i < 0 ? 99 : i === 0 ? 1.5 : i; };
     if (!/^[0-9a-f]{32}$/.test(token)) { $('view').innerHTML = '<div class="card">This link isn\'t complete. Ask an SNA officer for it again.</div>'; return; }
@@ -81,6 +85,7 @@
               (ms.length ? '<p style="margin:6px 0 0"><b>🗓 SNA meetings on Webex</b></p>' + ms.map(m => { const past = m.at && new Date(m.at) < Date.now() - 3 * 36e5; return '<p style="margin:2px 0 0' + (past ? ';opacity:.55' : '') + '">' + (past ? '✓ ' + esc(m.label) + ' (done)' : '<a href="' + esc(m.url) + '" target="_blank" rel="noopener" style="color:var(--green);font-weight:700">' + esc(m.label) + '</a>') + '</p>'; }).join('') : '') + '</div>'; })() +
           (e ? tile('elect.html?t=' + encodeURIComponent(e.token), '🗳', e.phase === 'voting' ? 'Vote for SNA officers' : 'Run for an SNA office', esc(e.title) + (e.phase === 'voting' ? ' · voting is open now' : ' · sign-ups are open now'), true) : '') +
           tile('paid.html?t=' + token, '💵', 'Dues paid list', 'Check that you\'re marked paid for ' + esc(d.term)) +
+          tile('points.html?t=' + token + '#events', '📅', 'SNA events & sign-ups', 'Sign up for shifts · check in and out · event alerts', true) +
           tile('points.html?t=' + token, '📝', 'My SNA points', 'Add activities & donations · see your running total') +
           tile('cords.html?t=' + token, '🎓', 'Graduation cords points', 'Your points by level · 5 points = free cords') +
           (offs.length ? '<h2>Your SNA officers</h2><div class="list">' + offs.map(o => '<div class="row"><span>' + esc(o.name) + '</span><span class="role" style="text-align:right">' + esc(o.role) + '</span></div>').join('') + '</div>' : '') +

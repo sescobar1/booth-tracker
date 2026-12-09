@@ -9,6 +9,8 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <meta name="apple-mobile-web-app-title" content="ATU SNA">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="student.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <style>
     :root { --green: #046A38; --gold: #FFC72C; --gold-soft: #fff4d1; --bg: #f5f7f4; --card: #fff; --ink: #1c2a22; --muted: #5f6f66; --line: #dfe6e1; --red: #a43c2c; --red-soft: #fbe9e5; --green-soft: #e3f2e9; }
     @media (prefers-color-scheme: dark) { :root { --bg: #0f1712; --card: #17221b; --ink: #e9f1ec; --muted: #9fb3a7; --line: #26362c; --gold-soft: #3a3012; --red-soft: #3b1f1a; --green-soft: #173323; } }
@@ -87,7 +89,8 @@
     const r2 = n => Math.round(n * 100) / 100;
     const money = n => '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2).replace(/\.00$/, '');
     const pts = n => Number(n) + (Number(n) === 1 ? ' point' : ' points');
-    const token = new URLSearchParams(location.search).get('t') || '';
+    let token = new URLSearchParams(location.search).get('t') || '';
+    try { if (/^[0-9a-f]{32}$/.test(token)) localStorage.setItem('snaToken', token); else token = localStorage.getItem('snaToken') || ''; } catch (e) {}
     const H = { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key };
     const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
     const notify = () => { try { fetch(CFG.url + '/functions/v1/sna-points-notify', { method: 'POST', keepalive: true, headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}); } catch (e) {} };
@@ -140,6 +143,54 @@
     const POLICY = ['SNA dues must be paid to receive any points.', 'You may earn a maximum of 2 SNA points per semester.', 'Points are applied to one class only and cannot be split between courses.', 'You must have a passing grade (75% or higher) in the class to receive SNA points.', 'Level faculty apply points to the class where they provide the greatest grade benefit, but SNA points cannot be combined with rounding (e.g., 87.5 + 2 points = 89.5, not a 90).', 'Direct all SNA questions to Dr. DuBose — do not email course instructors.', 'SNA points are a privilege, not a right.', 'Only the points finalized here will be awarded.'];
     const policyBox = () => '<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">📜 SNA Points Policy (read before finalizing)</summary><ol style="margin:8px 0 0;padding-left:20px">' + POLICY.map(p => '<li style="margin:4px 0">' + esc(p) + '</li>').join('') + '</ol></details>' +
       '<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0 0;color:var(--ink);font-weight:600"><input type="checkbox" id="agree" style="width:22px;height:22px;flex:none;margin:2px 0 0;accent-color:var(--green)"> <span>I agree that I have read and understand the SNA points policies. I will direct any questions about SNA points to Dr. DuBose and will not contact my instructors about how SNA points are applied.</span></label>';
+
+    // ---- SNA events: sign up for shifts, check in/out, phone reminders ----
+    const VAPID_PUBLIC = 'BHXwQh1ZPxnPD4wogzI6EhigVplkijPQEjQFMafIB5R4iafFv-JZVo-nqZw5zrNC01nOldzP-kFSMurNO4TL1qE';
+    const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); };
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent), standalone = (window.navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+    let swReg = null; if ('serviceWorker' in navigator) navigator.serviceWorker.register('student-sw.js').then(r => { swReg = r; }).catch(() => {});
+    let evs = [], evMsg = '';
+    const dayTxt = d => new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    async function pushState() { try { if (!('Notification' in window) || !swReg) return 'none'; const sub = await swReg.pushManager.getSubscription(); return sub && Notification.permission === 'granted' ? 'on' : 'off'; } catch (e) { return 'none'; } }
+    async function turnOnAlerts(btn) {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        evMsg = note(false, isIOS && !standalone ? 'On iPhone: tap the Share button ⬆️, then “Add to Home Screen.” Open ATU SNA from your home screen, sign in, and tap this button again.' : 'This browser can\'t show alerts. Try Chrome or Safari.'); return drawEvents();
+      }
+      btn.disabled = true;
+      try {
+        if (await Notification.requestPermission() !== 'granted') { evMsg = note(false, 'Alerts are blocked. Allow notifications for this site in your phone\'s Settings, then try again.'); return drawEvents(); }
+        const reg = swReg || await navigator.serviceWorker.ready;
+        const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) });
+        const r = await rpc('dues_push_subscribe', { p_token: token, p_email: who.email, p_sub: sub.toJSON() });
+        evMsg = note(!!r.ok, r.ok ? '🔔 Event reminders are on for this phone.' : 'Couldn\'t turn on reminders. Try again.');
+      } catch (e) { evMsg = note(false, 'Couldn\'t turn on reminders. Try again.'); }
+      drawEvents();
+    }
+    async function loadEvents() { try { evs = (await rpc('dues_events_list', { p_token: token, p_email: who.email })) || []; } catch (e) { evs = []; } drawEvents(); }
+    async function drawEvents() {
+      const box = $('events'); if (!box) return;
+      const ps = await pushState();
+      box.innerHTML = '<h2>📅 SNA events</h2>' +
+        (ps === 'on' ? '<p class="muted" style="margin:0 0 6px">🔔 Reminders are on for this phone.</p>' : '<button type="button" class="btn ghost" id="pushOn" style="margin-top:4px;background:var(--gold-soft);border:2px solid var(--gold);color:var(--ink)">🔔 Get event alerts on this phone</button><p class="muted" style="margin:4px 0 0">New events, open spots, and reminders the day before and an hour before your shift.' + (isIOS && !standalone ? ' On iPhone, first add this page to your home screen (Share ⬆️ → Add to Home Screen).' : '') + '</p>') +
+        evMsg +
+        (evs.length ? evs.map(e => {
+          const t = (e.start ? clock(e.start) : '') + (e.end ? '–' + clock(e.end) : ''), me1 = e.me;
+          const ci = e.window === 'open' ? (!me1 ? '<button type="button" class="btn" data-ci="in" data-et="' + e.token + '" style="padding:12px">📍 Check in</button>' : !me1.time_out ? '<p style="margin:8px 0 0">✅ Checked in at <b>' + clock(me1.time_in) + '</b></p><button type="button" class="btn gold" data-ci="out" data-et="' + e.token + '" style="padding:12px">Check out</button>' : '<p style="margin:8px 0 0">✅ ' + clock(me1.time_in) + '–' + clock(me1.time_out) + ' · ' + Number(me1.hours) + ' hr</p>')
+            : e.window === 'later' ? (e.start ? '<p class="muted" style="margin:6px 0 0">Check-in opens 15 minutes before the start.</p>' : '')
+            : me1 ? '<p style="margin:8px 0 0">' + (me1.time_out ? '✅ ' + clock(me1.time_in) + '–' + clock(me1.time_out) + ' · ' + Number(me1.hours) + ' hr' + (me1.status === 'pending' ? ' (waiting for OK)' : '') : 'Checked in ' + clock(me1.time_in)) + '</p>' : '';
+          const fix = e.window !== 'later' ? '<a class="muted" style="display:block;margin-top:6px;font-size:.85rem" href="checkin.html?e=' + e.token + '">Forgot to check in or out?</a>' : '';
+          return '<div style="border-top:1px solid var(--line);padding:12px 0 4px"><b style="font-size:1.05rem">' + esc(e.name) + '</b><br><span class="muted">' + esc(dayTxt(e.date)) + (t ? ' · ' + t : '') + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + Number(e.rate) + ' pt/hr</span>' +
+            (e.details ? '<p style="margin:6px 0 0;white-space:pre-wrap">' + esc(e.details) + '</p>' : '') +
+            (e.shifts.length ? '<div style="margin-top:8px">' + e.shifts.map(sh => { const left = sh.slots - sh.taken;
+              return '<div class="item" style="align-items:center"><span><b>' + clock(sh.start) + '–' + clock(sh.end) + '</b><br><span class="muted">' + sh.taken + ' of ' + sh.slots + ' filled' + (sh.names.length ? ' · ' + esc(sh.names.join(', ')) : '') + '</span></span>' +
+                (sh.mine ? '<button type="button" class="chip on" data-shl="' + sh.id + '">✓ Signed up · Cancel</button>' : left > 0 && e.window !== 'over' ? '<button type="button" class="chip" data-shj="' + sh.id + '">Sign up</button>' : '<span class="tag pending">' + (left > 0 ? 'OVER' : 'FULL') + '</span>') + '</div>'; }).join('') + '</div>' : '') +
+            ci + fix + '</div>'; }).join('') : '<p class="muted">No upcoming events yet.</p>');
+      if ($('pushOn')) $('pushOn').onclick = () => turnOnAlerts($('pushOn'));
+      const go = async (fn, body) => { box.querySelectorAll('button').forEach(b => b.disabled = true); try { const r = await rpc(fn, body); evMsg = note(r.ok, esc(r.msg)); } catch (e) { evMsg = note(false, 'Something went wrong. Please try again.'); } loadEvents(); if (fn === 'dues_checkin') load(); };
+      box.querySelectorAll('[data-shj]').forEach(b => b.onclick = () => go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shj, p_action: 'join' }));
+      box.querySelectorAll('[data-shl]').forEach(b => b.onclick = () => { if (confirm('Cancel this shift?')) go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shl, p_action: 'leave' }); });
+      box.querySelectorAll('[data-ci]').forEach(b => b.onclick = () => go('dues_checkin', { p_etoken: b.dataset.et, p_email: who.email, p_action: b.dataset.ci }));
+    }
     function reminders() {
       const i = me.info || {}, ms = i.meetings || [], dl = daysLeft();
       const fin = me.final, done = fin && (fin.status === 'pending' || fin.status === 'approved'), soon = !me.closed && dl != null && dl >= 0 && dl <= 14 && (!me.paid || !done);
@@ -238,6 +289,7 @@
       document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; draw(); });
       $('out1').onclick = () => { store.clear(); who = null; me = null; view = 'now'; signInView(); };
       if ($('fin')) $('fin').onclick = finalize;
+      if ($('events')) { drawEvents(); if (!evs.length || !draw.evLoaded) { draw.evLoaded = true; loadEvents(); } if (location.hash === '#events' && !draw.jumped) { draw.jumped = true; setTimeout(() => $('events') && $('events').scrollIntoView(), 400); } }
       document.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
         const box = document.querySelector('[data-fixbox="' + b.dataset.fix + '"]'); b.hidden = true;
         box.innerHTML = '<div class="grid2"><label>Arrived<input type="time" class="fxIn" value="' + esc(b.dataset.in) + '"></label><label>Left<input type="time" class="fxOut" value="' + esc(b.dataset.out) + '"></label></div><p class="muted" style="margin:4px 0 0">Dr. Escobar will OK your times before the points count.</p><button type="button" class="btn" style="padding:10px;margin-top:6px">Send my times</button><div class="fxMsg"></div>';
@@ -251,7 +303,7 @@
       if ($('dSend')) wireDues();
       if ($('send')) wireAdd();
       function levelsCard() { return me.on_list ? '<div class="card"><h2>🎓 My points by level</h2><p class="muted" style="margin:0">Final, approved points. 5 in all = free graduation cords.</p><div class="lv">' + [0, 1, 2, 3, 4].map(k => '<div class="' + (k === L ? 'now' : '') + '"><small>L' + k + '</small><b>' + (P[k] != null ? Number(P[k]) : '–') + '</b></div>').join('') + '</div></div>' : ''; }
-      function nowView() { return reminders() +
+      function nowView() { return reminders() + '<div class="card" id="events"></div>' +
         (me.paid ? '' : duesCard(rc)) +
         '<div class="card"><h2>📊 Level ' + (L >= 0 ? L : '') + ' running total · ' + esc(me.term) + '</h2>' +
           '<div class="total"><b>' + c.total + '</b><span class="muted">of 2 points approved</span></div><div class="bar"><i style="width:' + Math.min(100, c.total / 2 * 100) + '%"></i></div>' +

@@ -775,34 +775,72 @@
     }
 
     // ---- SNA events with QR check-in ----
-    let pEvents = [];
-    async function loadEvents() { const r = await sb.from('dues_events').select('*').order('on_date', { ascending: false }); if (!r.error) pEvents = r.data || []; }
+    let pEvents = [], pShifts = [], pSignups = [];
+    async function loadEvents() {
+      const [e, sh, su] = await Promise.all([sb.from('dues_events').select('*').order('on_date', { ascending: false }), sb.from('dues_shifts').select('*').order('start_time'), sb.from('dues_signups').select('*').order('created_at')]);
+      if (!e.error) pEvents = e.data || []; if (!sh.error) pShifts = sh.data || []; if (!su.error) pSignups = su.data || [];
+    }
+    const evWhen = e => fmtDate(e.on_date) + (e.start_time ? ' · ' + ampm(e.start_time) + (e.end_time ? '–' + ampm(e.end_time) : '') : '');
     async function eventsPanel() {
       await loadEvents();
-      const acts = actsList(), T = cur();
-      open('<h2>📍 Events & QR check-in</h2><p class="helper">Make an event, then post or show its QR code. Students scan it when they arrive and again when they leave. Their times and points go straight onto their record — no approval needed. Check-in only works on the event\'s date while it\'s open.</p>' +
-        '<div class="card" style="margin:8px 0"><b>➕ New event</b><select id="evAct" style="width:100%;margin-top:6px">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
+      const acts = actsList();
+      const shRow = (a, b, n) => '<div class="shRow" style="display:grid;grid-template-columns:1fr 1fr 70px auto;gap:6px;margin:6px 0;align-items:center"><input type="time" class="shA" value="' + (a || '') + '" aria-label="Shift start"><input type="time" class="shB" value="' + (b || '') + '" aria-label="Shift end"><input class="shN" inputmode="numeric" value="' + (n || 2) + '" aria-label="Students needed"><button type="button" class="btn ghost small shX" aria-label="Remove">✕</button></div>';
+      open('<h2>📍 Events, sign-ups & check-in</h2><p class="helper">Students get a phone alert when you add an event (if they turned alerts on), and reminders the day before and an hour before their shift. Check-in opens 15 minutes before the start and closes 30 minutes after the end.</p>' +
+        '<details class="card" style="margin:8px 0"' + (pEvents.length ? '' : ' open') + '><summary style="cursor:pointer"><b>➕ New event</b></summary>' +
+        '<label>Activity (sets points per hour)</label><select id="evAct" style="width:100%">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
         '<div id="evOther" style="display:' + (acts.length ? 'none' : 'grid') + ';grid-template-columns:2fr 1fr;gap:6px;margin-top:6px"><input id="evName" placeholder="Event name"><input id="evRate" inputmode="decimal" value="0.1" aria-label="Points per hour"></div>' +
-        '<label>Date<input id="evDate" type="date" value="' + today() + '"></label><div class="actions"><button type="button" class="btn small" id="evMake">Make event & QR code</button></div></div>' +
-        (pEvents.length ? pEvents.map(e => { const ins = pLog.filter(l => l.event_id === e.id), here = ins.filter(l => !l.time_out);
-          return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(e.name) + '</b><span class="tag ' + (e.open ? 'paid' : 'grad') + '">' + (e.open ? 'Open' : 'Closed') + '</span></div><small class="helper" style="margin:0">' + esc(fmtDate(e.on_date)) + ' · ' + Number(e.rate) + ' pt/hr · ' + ins.length + ' checked in' + (here.length ? ' · ' + here.length + ' still here' : '') + '</small>' +
-            '<div class="actions"><button type="button" class="btn small" data-evqr="' + e.id + '">🔳 QR code</button><button type="button" class="btn ghost small" data-evlist="' + e.id + '">👥 Who came</button><button type="button" class="btn ghost small" data-evtog="' + e.id + '">' + (e.open ? 'Close check-in' : 'Reopen') + '</button></div></div>'; }).join('') : '<p class="helper">No events yet.</p>') +
+        '<div class="grid2" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Date<input id="evDate" type="date" value="' + today() + '"></label><label>Starts<input id="evStart" type="time"></label><label>Ends<input id="evEnd" type="time"></label></div>' +
+        '<label>Location<input id="evLoc" placeholder="Dean Hall lobby"></label>' +
+        '<label>Details for students (optional)<textarea id="evDet" rows="2" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Wear your SNA shirt. Park in lot B."></textarea></label>' +
+        '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="evSign" style="width:20px;height:20px"> Sign-up sheet with shifts</label>' +
+        '<div id="evShifts" hidden><p class="helper" style="margin:4px 0">Each shift: start, end, and how many students you need.</p><div style="display:grid;grid-template-columns:1fr 1fr 70px auto;gap:6px;font-size:.8rem;color:var(--muted)"><span>Starts</span><span>Ends</span><span>Students</span><span></span></div><div id="shRows">' + shRow('', '', 2) + '</div><div class="actions"><button type="button" class="btn ghost small" id="shAdd">➕ Another shift</button></div></div>' +
+        '<div class="actions"><button type="button" class="btn" id="evMake">Create event</button></div></details>' +
+        (pEvents.length ? pEvents.map(e => { const ins = pLog.filter(l => l.event_id === e.id), here = ins.filter(l => !l.time_out), shs = pShifts.filter(x => x.event_id === e.id), need = shs.reduce((t, x) => t + x.slots, 0), have = pSignups.filter(x => x.event_id === e.id).length;
+          return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(e.name) + '</b><span class="tag ' + (e.open ? 'paid' : 'grad') + '">' + (e.open ? 'Check-in on' : 'Check-in off') + '</span></div><small class="helper" style="margin:0">' + esc(evWhen(e)) + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + Number(e.rate) + ' pt/hr' + (shs.length ? ' · <b>' + have + ' of ' + need + ' signed up</b>' : '') + ' · ' + ins.length + ' checked in' + (here.length ? ' (' + here.length + ' still here)' : '') + '</small>' +
+            '<div class="actions"><button type="button" class="btn small" data-evqr="' + e.id + '">🔳 QR & link</button><button type="button" class="btn ghost small" data-evmail="' + e.id + '">✉️ Email students</button><button type="button" class="btn ghost small" data-evlist="' + e.id + '">👥 Sign-ups & check-ins</button><button type="button" class="btn ghost small" data-evtog="' + e.id + '">' + (e.open ? 'Turn check-in off' : 'Turn check-in on') + '</button><button type="button" class="btn ghost small" data-evdel="' + e.id + '" aria-label="Delete event">🗑</button></div></div>'; }).join('') : '<p class="helper">No events yet.</p>') +
         '<div class="actions"><button type="button" class="btn ghost" id="evX">Back</button></div>');
+      const wireSh = () => document.querySelectorAll('.shX').forEach(b => b.onclick = () => b.parentNode.remove());
+      wireSh();
       $('evX').onclick = () => pointsPanel();
       $('evAct').onchange = () => { $('evOther').style.display = $('evAct').value === '' ? 'grid' : 'none'; };
+      $('evSign').onchange = () => { $('evShifts').hidden = !$('evSign').checked; if ($('evSign').checked && $('evStart').value && !document.querySelector('.shA').value) { document.querySelector('.shA').value = $('evStart').value; document.querySelector('.shB').value = $('evEnd').value; } };
+      $('shAdd').onclick = () => { const last = [...document.querySelectorAll('.shRow')].pop(); $('shRows').insertAdjacentHTML('beforeend', shRow(last ? last.querySelector('.shB').value : '', '', last ? last.querySelector('.shN').value : 2)); wireSh(); };
       $('evMake').onclick = async () => {
         const a = $('evAct').value ? acts.find(x => x.name === $('evAct').value) : { name: $('evName').value.trim(), rate: Number($('evRate').value) };
         if (!a || !a.name || !(a.rate > 0) || !$('evDate').value) { toast('Pick the activity, points per hour and date'); return; }
-        const r = await sb.from('dues_events').insert({ owner: user.id, name: a.name, rate: a.rate, on_date: $('evDate').value }).select().single();
-        if (fail(r)) return; pEvents.unshift(r.data); eventQr(r.data);
+        const st = $('evStart').value, en = $('evEnd').value;
+        if (st && en && en <= st) { toast('The end time has to be after the start time'); return; }
+        const shifts = $('evSign').checked ? [...document.querySelectorAll('.shRow')].map(r => ({ start_time: r.querySelector('.shA').value, end_time: r.querySelector('.shB').value, slots: Math.max(1, Math.round(Number(r.querySelector('.shN').value) || 1)) })).filter(x => x.start_time && x.end_time) : [];
+        if ($('evSign').checked && !shifts.length) { toast('Add at least one shift with a start and end time'); return; }
+        if (shifts.some(x => x.end_time <= x.start_time)) { toast('Each shift has to end after it starts'); return; }
+        const s0 = shifts.length ? shifts.map(x => x.start_time).sort()[0] : st, e0 = shifts.length ? shifts.map(x => x.end_time).sort().pop() : en;
+        $('evMake').disabled = true;
+        const r = await sb.from('dues_events').insert({ owner: user.id, name: a.name, rate: a.rate, on_date: $('evDate').value, start_time: s0 || '', end_time: e0 || '', location: $('evLoc').value.trim(), details: $('evDet').value.trim() }).select().single();
+        if (fail(r)) { $('evMake').disabled = false; return; }
+        if (shifts.length && fail(await sb.from('dues_shifts').insert(shifts.map(x => ({ ...x, owner: user.id, event_id: r.data.id }))))) return;
+        toast('Event created ✓ Students with alerts on will hear about it within 5 minutes'); await loadEvents(); eventQr(pEvents.find(x => x.id === r.data.id));
       };
       document.querySelectorAll('[data-evqr]').forEach(b => b.onclick = () => eventQr(pEvents.find(e => e.id === b.dataset.evqr)));
       document.querySelectorAll('[data-evlist]').forEach(b => b.onclick = () => eventList(pEvents.find(e => e.id === b.dataset.evlist)));
-      document.querySelectorAll('[data-evtog]').forEach(b => b.onclick = async () => { const e = pEvents.find(x => x.id === b.dataset.evtog); if (fail(await sb.from('dues_events').update({ open: !e.open }).eq('id', e.id))) return; toast(e.open ? 'Check-in closed' : 'Check-in reopened'); eventsPanel(); });
+      document.querySelectorAll('[data-evmail]').forEach(b => b.onclick = () => eventEmail(pEvents.find(e => e.id === b.dataset.evmail)));
+      document.querySelectorAll('[data-evtog]').forEach(b => b.onclick = async () => { const e = pEvents.find(x => x.id === b.dataset.evtog); if (fail(await sb.from('dues_events').update({ open: !e.open }).eq('id', e.id))) return; toast(e.open ? 'Check-in turned off' : 'Check-in turned on (it still only opens during the event)'); eventsPanel(); });
+      document.querySelectorAll('[data-evdel]').forEach(b => b.onclick = async () => { const e = pEvents.find(x => x.id === b.dataset.evdel), n = pLog.filter(l => l.event_id === e.id).length; if (!confirm('Delete ' + e.name + ' (' + fmtDate(e.on_date) + ')? Its sign-ups are removed.' + (n ? ' The ' + n + ' check-in(s) stay on students\' records.' : ''))) return; if (fail(await sb.from('dues_events').delete().eq('id', e.id))) return; toast('Deleted'); eventsPanel(); });
+    }
+    function eventEmail(e) {
+      const base = location.href.split('#')[0].replace(/[^/]*$/, ''), signup = base + 'points.html?t=' + settings.student_token + '#events', shs = pShifts.filter(x => x.event_id === e.id);
+      const emails = members.filter(m => m.active && /@/.test(m.email || '')).map(m => m.email.trim());
+      const body = 'Hi SNA members,\n\nNew SNA event: ' + e.name + '\n' + fmtDate(e.on_date) + (e.start_time ? ', ' + ampm(e.start_time) + (e.end_time ? '–' + ampm(e.end_time) : '') : '') + (e.location ? '\n' + e.location : '') + '\n' + Number(e.rate) + ' SNA point per hour\n' + (e.details ? '\n' + e.details + '\n' : '') +
+        (shs.length ? '\nShifts:\n' + shs.map(x => '• ' + ampm(x.start_time) + '–' + ampm(x.end_time) + ' (' + x.slots + ' student' + (x.slots > 1 ? 's' : '') + ')').join('\n') + '\n\nSign up here (first come, first served):\n' : '\nDetails and check-in:\n') + signup +
+        '\n\nCheck in and out on the SNA app (or scan the QR code at the event) so your hours and points are added automatically. Turn on event alerts in the app to get reminders.\n\nThank you!\nDr. Escobar';
+      open('<h2>✉️ Email students · ' + esc(e.name) + '</h2><p class="helper">Opens a ready-to-send email in your mail app with all ' + emails.length + ' students who have an email on file in BCC.</p><div class="linkbox">' + esc(body) + '</div><div class="actions"><button type="button" class="btn" id="emOpen">✉️ Open email</button><button type="button" class="btn ghost small" id="emCopy">Copy message</button><button type="button" class="btn ghost small" id="emTo">Copy emails</button><button type="button" class="btn ghost" id="emX">Back</button></div>');
+      $('emOpen').onclick = () => { location.href = 'mailto:sescobar@atu.edu?bcc=' + encodeURIComponent(emails.join(',')) + '&subject=' + encodeURIComponent('SNA event: ' + e.name + ' – ' + fmtDate(e.on_date)) + '&body=' + encodeURIComponent(body); };
+      $('emCopy').onclick = () => copy(body, 'Message copied ✓');
+      $('emTo').onclick = () => copy(emails.join('; '), 'Emails copied ✓');
+      $('emX').onclick = () => eventsPanel();
     }
     function eventQr(e) {
       const link = location.href.split('#')[0].replace(/[^/]*$/, '') + 'checkin.html?e=' + e.token;
-      open('<h2>🔳 ' + esc(e.name) + '</h2><p class="helper">' + esc(fmtDate(e.on_date)) + ' · ' + Number(e.rate) + ' pt/hr. Show this on a screen or print it. Students scan when they arrive and again when they leave.</p><div style="display:flex;justify-content:center">' + qrSvg(link, 260) + '</div>' +
+      open('<h2>🔳 ' + esc(e.name) + '</h2><p class="helper">' + esc(evWhen(e)) + ' · ' + Number(e.rate) + ' pt/hr. Show this on a screen or print it. Students scan when they arrive and again when they leave. They can also tap <b>Check in</b> / <b>Check out</b> on the SNA events section of the student site during the event.</p><div style="display:flex;justify-content:center">' + qrSvg(link, 260) + '</div>' +
         '<div class="linkbox" style="margin-top:10px">' + esc(link) + '</div><div class="actions"><button type="button" class="btn small" id="eqPrint">🖨 Print sign</button><button type="button" class="btn ghost small" id="eqCopy">Copy link</button><button type="button" class="btn ghost small" id="eqX">Back</button></div>');
       $('eqCopy').onclick = () => copy(link, 'Check-in link copied ✓');
       $('eqX').onclick = () => eventsPanel();
@@ -810,7 +848,10 @@
     }
     function eventList(e) {
       const ins = pLog.filter(l => l.event_id === e.id).sort((a, b) => a.name.localeCompare(b.name));
-      open('<h2>👥 ' + esc(e.name) + '</h2><p class="helper">' + esc(fmtDate(e.on_date)) + ' · ' + ins.length + ' checked in. For anyone who forgot to check out, type the time they left and save.</p>' +
+      const shs = pShifts.filter(x => x.event_id === e.id);
+      open('<h2>👥 ' + esc(e.name) + '</h2>' +
+        (shs.length ? '<h3 style="margin:8px 0 4px">Sign-ups</h3>' + shs.map(x => { const su = pSignups.filter(y => y.shift_id === x.id); return '<div class="pay"><span><b>' + ampm(x.start_time) + '–' + ampm(x.end_time) + '</b> · ' + su.length + ' of ' + x.slots + (su.length >= x.slots ? ' · <span style="color:var(--green);font-weight:700">full</span>' : '') + '<br><small class="helper" style="margin:0">' + (su.length ? su.map(y => esc(y.name) + (pLog.some(l => l.event_id === e.id && l.member_id === y.member_id) ? ' ✓' : '')).join('; ') : 'No one yet') + '</small></span></div>'; }).join('') + '<p class="helper">✓ = checked in.</p>' : '') +
+        '<h3 style="margin:12px 0 4px">Check-ins</h3><p class="helper">' + esc(evWhen(e)) + ' · ' + ins.length + ' checked in. For anyone who forgot to check out, type the time they left and save.</p>' +
         (ins.length ? ins.map(l => '<div class="pay"><span><b>' + esc(l.name) + '</b> <small class="helper">L' + esc(l.lvl) + '</small><br><small class="helper" style="margin:0">In ' + ampm(l.time_in) + (l.time_out ? ' · out ' + ampm(l.time_out) + ' · ' + Number(l.hours) + ' hr = ' + Math.round(l.hours * l.rate * 100) / 100 + ' pts' : ' · still checked in') + '</small></span>' + (l.time_out ? (l.status === 'pending' ? '<span class="tag unpaid">Times to OK</span>' : l.status === 'denied' ? '<span class="tag grad">Not OK</span>' : '<span class="tag paid">Done</span>') : '<span style="white-space:nowrap"><input type="time" data-eo="' + l.id + '" style="width:auto"> <button type="button" class="btn small" data-eos="' + l.id + '">Save</button></span>') + '</div>').join('') : '<p class="helper">No one has checked in yet.</p>') +
         '<div class="actions"><button type="button" class="btn ghost" id="elX">Back</button></div>');
       $('elX').onclick = () => eventsPanel();
@@ -906,7 +947,7 @@
       const stuLink = location.href.split('#')[0].replace(/[^/]*$/, '') + 'points.html?t=' + settings.student_token;
       const apLink = a => location.href.split('#')[0].replace(/[^/]*$/, '') + 'approve.html?f=' + a.token;
       open('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
-        '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button><button type="button" class="btn" id="pEvents">📍 Events & QR check-in</button></div>' +
+        '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button><button type="button" class="btn" id="pEvents">📅 Events, sign-ups & check-in</button></div>' +
         '<div class="actions"><button type="button" class="btn ghost small" id="pReport">📊 Level report</button><button type="button" class="btn ghost small" id="pMail">📧 Email reminders</button><button type="button" class="btn ghost small" id="pSet">⚙️ Dates, meetings & announcement</button></div>' +
         '<p class="helper" style="margin:2px 0 0">📅 Due ' + (settings.pt_due ? esc(new Date(settings.pt_due).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/Chicago' })) + ' by midnight' : 'date not set') + ((settings.sna_info || {}).announce ? ' · 📣 announcement on' : '') + '</p>' +
         (recWait.length ? '<h3 style="margin:14px 0 4px">💵 Dues receipts to check (' + recWait.length + ')</h3>' + recWait.map(rc => { const m = members.find(x => x.id === rc.member_id);
