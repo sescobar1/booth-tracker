@@ -64,8 +64,8 @@
     .pay:first-child { border-top: 0; }
     .linkbox { font-size: .82rem; word-break: break-word; background: var(--card); border: 1px dashed var(--line); padding: 8px; border-radius: 8px; white-space: pre-wrap; }
     .toast { display: flex; align-items: center; position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 99px; z-index: 20; font-size: .92rem; max-width: 90vw; }
-    nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: grid; grid-template-columns: repeat(6, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-    nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .72rem; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
+    nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: grid; grid-template-columns: repeat(7, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+    nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .66rem; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
     nav#nav button span { font-size: 1.35rem; line-height: 1.2; filter: grayscale(1); opacity: .6; }
     nav#nav button.on { color: var(--navy); }
     nav#nav button.on span { filter: none; opacity: 1; }
@@ -166,7 +166,8 @@
       if (!settings.term_key) settings.term_key = termOfDate(today());
       members = m.data || []; payments = p.data || [];
       if (termOfDate(today()) > cur()) banner = 'It\'s a new semester. When you\'re ready, tap 🔄 Start ' + termName(cur() + 1) + ' to clear the list.';
-      if (location.hash === '#points') { mode = 'points'; history.replaceState(null, '', location.pathname + location.search); }
+      if (location.hash === '#points' || location.hash === '#chat') { mode = location.hash.slice(1); history.replaceState(null, '', location.pathname + location.search); }
+      loadChatRows().then(() => drawNav());
       draw();
       if (!(Number(settings.amount) > 0)) editSettings(true);
     }
@@ -202,13 +203,14 @@
     function modeTabs() { return ''; }
     function drawNav() {
       let nav = $('nav'); if (!nav) { nav = document.createElement('nav'); nav.id = 'nav'; document.body.appendChild(nav); }
-      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points' + (ptsWaiting() ? ' •' + ptsWaiting() : '')], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"><span>' + ic + '</span>' + l + '</button>').join('');
+      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points' + (ptsWaiting() ? ' •' + ptsWaiting() : '')], ['chat', '💬', 'Chat' + (chatUnread() ? ' •' + chatUnread() : '')], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"><span>' + ic + '</span>' + l + '</button>').join('');
       nav.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; draw(); scrollTo(0, 0); });
       $('fab').hidden = mode !== 'dues';
     }
     function wireModes() { drawNav(); }
     function draw() {
       if (mode === 'cords') return drawCords();
+      if (mode === 'chat') { drawChatAdmin(); return; }
       if (mode === 'points') { $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · SNA points'; pointsPanel(); wireModes(); return; }
       if (mode === 'officers') return drawOfficers();
       if (mode === 'election') return drawElection();
@@ -735,6 +737,47 @@
         };
       };
       draw1();
+    }
+
+    // ---- Chat: SNA group chat + private messages with students ----
+    let chatRows = [], chatThread = 'group', chatPoll = null;
+    async function loadChatRows() { const r = await sb.from('dues_chat').select('*').order('created_at', { ascending: false }).limit(1500); if (!r.error) chatRows = (r.data || []).reverse(); }
+    const chatUnread = () => chatRows.filter(c => !c.from_owner && !c.read_by_owner).length;
+    async function drawChatAdmin(reload) {
+      if (reload !== false) await loadChatRows();
+      $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · Chat';
+      const threads = [...new Set(chatRows.filter(c => c.thread !== 'group').map(c => c.thread))].map(t => { const xs = chatRows.filter(c => c.thread === t), m = members.find(x => x.id === t); return { t, name: m ? m.name : (xs.find(c => !c.from_owner) || {}).name || 'Student', last: xs[xs.length - 1], unread: xs.filter(c => !c.from_owner && !c.read_by_owner).length }; }).sort((a, b) => String(b.last.created_at).localeCompare(String(a.last.created_at)));
+      const gUnread = chatRows.filter(c => c.thread === 'group' && !c.from_owner && !c.read_by_owner).length;
+      const cur1 = chatRows.filter(c => c.thread === chatThread), who1 = chatThread === 'group' ? '👥 SNA group chat' : '🔒 ' + esc((members.find(x => x.id === chatThread) || threads.find(x => x.t === chatThread) || { name: 'Student' }).name);
+      const nm = c => c.from_owner ? 'You' : esc(c.name);
+      $('view').innerHTML = '<div class="card"><div class="tabs" style="flex-wrap:wrap"><button type="button" class="chip' + (chatThread === 'group' ? ' on' : '') + '" data-th="group">👥 Group' + (gUnread ? ' •' + gUnread : '') + '</button>' + threads.map(x => '<button type="button" class="chip' + (chatThread === x.t ? ' on' : '') + '" data-th="' + x.t + '">' + esc(x.name.split(',').reverse().join(' ').trim()) + (x.unread ? ' •' + x.unread : '') + '</button>').join('') + '</div>' +
+        '<div class="actions"><button type="button" class="btn small" id="annPost">📣 Post announcement</button></div>' +
+        '<div class="actions"><select id="newDm" style="flex:1"><option value="">✉️ Message a student privately…</option>' + members.filter(m => m.active && m.lvl >= 0).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')' + (/@atu\.edu$/i.test(m.email || '') ? '' : ' – not signed in yet') + '</option>').join('') + '</select></div></div>' +
+        '<div class="card"><h2 style="margin:0 0 6px">' + who1 + '</h2><p class="helper" style="margin:0 0 6px">' + (chatThread === 'group' ? 'Everyone in SNA sees this. Your messages alert every student who turned on alerts.' : 'Only you and this student see this.') + '</p>' +
+        '<div id="admChat" style="max-height:52vh;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px">' +
+        (cur1.length ? cur1.map(c => '<div style="display:flex;justify-content:' + (c.from_owner ? 'flex-end' : 'flex-start') + ';margin:6px 0"><div style="max-width:84%;padding:8px 12px;border-radius:14px;' + (c.from_owner ? 'background:var(--navy);color:#fff' : 'background:var(--card);border:1px solid var(--line)') + '"><b style="font-size:.8rem">' + nm(c) + '</b> <button type="button" data-cdel="' + c.id + '" aria-label="Delete message" style="background:none;border:0;color:inherit;opacity:.6;cursor:pointer;font-size:.8rem">🗑</button><br><span style="white-space:pre-wrap">' + esc(c.body) + '</span><div style="font-size:.7rem;opacity:.7;text-align:right">' + new Date(c.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '</div></div></div>').join('') : '<p class="helper" style="text-align:center">No messages yet.</p>') + '</div>' +
+        '<div style="display:flex;gap:8px;margin-top:8px"><textarea id="admIn" rows="2" maxlength="1000" placeholder="' + (chatThread === 'group' ? 'Message everyone…' : 'Reply privately…') + '" style="flex:1;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"></textarea><button type="button" class="btn" id="admGo">Send</button></div></div>';
+      wireModes();
+      const list = $('admChat'); list.scrollTop = list.scrollHeight;
+      const unread = cur1.filter(c => !c.from_owner && !c.read_by_owner).map(c => c.id);
+      if (unread.length) { await sb.from('dues_chat').update({ read_by_owner: true }).in('id', unread); chatRows.forEach(c => { if (unread.includes(c.id)) c.read_by_owner = true; }); drawNav(); }
+      document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { chatThread = b.dataset.th; drawChatAdmin(false); });
+      $('annPost').onclick = () => {
+        const cur0 = (settings.sna_info || {}).announce || '';
+        open('<h2>📣 Announcement</h2><p class="helper">Shows at the top of the student home page and the points page. Leave it blank to remove it.</p><textarea id="anTxt" rows="4" maxlength="600" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Blood drive Thursday in Dean Hall!">' + esc(cur0) + '</textarea><label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="anAlert" checked style="width:20px;height:20px"> Also send a phone alert to students</label><div class="actions"><button type="button" class="btn" id="anGo">Post</button><button type="button" class="btn ghost" id="anX">Cancel</button></div>');
+        $('anX').onclick = close;
+        $('anGo').onclick = async () => { const t = $('anTxt').value.trim(); $('anGo').disabled = true; const r = await sb.rpc('dues_post_announcement', { p_text: t, p_alert: $('anAlert').checked }); if (r.error || !r.data.ok) { toast('Could not post'); $('anGo').disabled = false; return; } settings.sna_info = Object.assign({}, settings.sna_info || {}, { announce: t }); close(); toast(t ? '📣 Posted' + ($('anAlert') && $('anAlert').checked ? '' : '') : 'Announcement removed'); };
+      };
+      $('newDm').onchange = () => { if ($('newDm').value) { chatThread = $('newDm').value; drawChatAdmin(false); } };
+      document.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this message for everyone?')) return; if (fail(await sb.from('dues_chat').delete().eq('id', b.dataset.cdel))) return; drawChatAdmin(); });
+      $('admGo').onclick = async () => {
+        const body = $('admIn').value.trim(); if (!body) return;
+        if (chatThread === 'group' && !confirm('Send to everyone in SNA? Students with alerts on will get a phone alert.')) return;
+        $('admGo').disabled = true;
+        if (fail(await sb.from('dues_chat').insert({ owner: user.id, thread: chatThread, from_owner: true, name: 'Dr. Escobar', body, read_by_owner: true }))) { $('admGo').disabled = false; return; }
+        drawChatAdmin();
+      };
+      if (!chatPoll) chatPoll = setInterval(() => { if (mode === 'chat' && document.visibilityState === 'visible' && document.activeElement !== $('admIn')) drawChatAdmin(); }, 20000);
     }
 
     // ---- Level report for level faculty ----

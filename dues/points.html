@@ -197,10 +197,38 @@
             box.querySelectorAll('[data-shl]').forEach(b => b.onclick = () => { if (confirm('Cancel this shift?')) go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shl, p_action: 'leave' }); });
       box.querySelectorAll('[data-ci]').forEach(b => b.onclick = () => go('dues_checkin', { p_etoken: b.dataset.et, p_email: who.email, p_action: b.dataset.ci }));
     }
+
+    // ---- Messages: group chat with everyone, or private with Dr. Escobar ----
+    let chatTab = 'group', chat = null, chatTimer = null;
+    const ago = t => { const d = new Date(t), m = Math.round((Date.now() - d) / 6e4); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
+    async function loadChat(scroll) {
+      try { chat = await rpc('dues_chat_list', { p_token: token, p_email: who.email, p_thread: chatTab }); } catch (e) { return; }
+      drawChat(scroll);
+    }
+    function drawChat(scroll) {
+      const box = $('chat'); if (!box) return;
+      const keep = $('chatIn') ? $('chatIn').value : '';
+      const msgs = chat && chat.ok ? chat.messages : [];
+      box.innerHTML = '<h2>💬 Messages</h2><div class="chips"><button type="button" class="chip' + (chatTab === 'group' ? ' on' : '') + '" data-ct="group">👥 SNA group chat</button><button type="button" class="chip' + (chatTab === 'me' ? ' on' : '') + '" data-ct="me">🔒 Dr. Escobar only</button></div>' +
+        '<p class="muted" style="margin:6px 0">' + (chatTab === 'group' ? 'Everyone in SNA can see these messages. Be kind and professional.' : 'Only you and Dr. Escobar see these messages.') + '</p>' +
+        '<div id="chatList" style="max-height:340px;overflow-y:auto;background:var(--bg);border-radius:12px;padding:8px;border:1px solid var(--line)">' +
+        (chat && !chat.ok ? '<p class="muted">' + esc(chat.msg) + '</p>' : msgs.length ? msgs.map(m => '<div style="display:flex;justify-content:' + (m.mine ? 'flex-end' : 'flex-start') + ';margin:6px 0"><div style="max-width:82%;padding:8px 12px;border-radius:14px;' + (m.mine ? 'background:var(--green);color:#fff' : m.teacher ? 'background:var(--gold-soft);border:1px solid var(--gold)' : 'background:var(--card);border:1px solid var(--line)') + '">' + (m.mine ? '' : '<b style="font-size:.8rem">' + esc(m.name) + (m.teacher ? ' ⭐' : '') + '</b><br>') + '<span style="white-space:pre-wrap">' + esc(m.body) + '</span><div style="font-size:.7rem;opacity:.7;text-align:right">' + ago(m.at) + '</div></div></div>').join('') : '<p class="muted" style="text-align:center">' + (chatTab === 'group' ? 'No group messages yet. Say hi!' : 'Send Dr. Escobar a private message.') + '</p>') + '</div>' +
+        '<div style="display:flex;gap:8px;margin-top:8px"><textarea id="chatIn" rows="2" maxlength="1000" placeholder="' + (chatTab === 'group' ? 'Message the SNA group…' : 'Message Dr. Escobar…') + '" style="flex:1;font:inherit;padding:10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"></textarea><button type="button" class="btn" id="chatGo" style="width:auto;margin:0;padding:0 18px">Send</button></div><div id="chatMsg"></div>';
+      $('chatIn').value = keep;
+      const list = $('chatList'); if (scroll !== false) list.scrollTop = list.scrollHeight;
+      box.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { chatTab = b.dataset.ct; chat = null; drawChat(); loadChat(); });
+      $('chatGo').onclick = async () => {
+        const body = $('chatIn').value.trim(); if (!body) return;
+        $('chatGo').disabled = true;
+        try { const r = await rpc('dues_chat_send', { p_token: token, p_email: who.email, p_thread: chatTab, p_body: body }); if (r.ok) { $('chatIn').value = ''; await loadChat(); } else $('chatMsg').innerHTML = note(false, esc(r.msg)); } catch (e) { $('chatMsg').innerHTML = note(false, 'Couldn\'t send. Try again.'); }
+        if ($('chatGo')) $('chatGo').disabled = false;
+      };
+      if (!chatTimer) chatTimer = setInterval(() => { if ($('chat') && document.visibilityState === 'visible' && document.activeElement !== $('chatIn')) loadChat(false); }, 20000);
+    }
     function reminders() {
       const i = me.info || {}, ms = i.meetings || [], dl = daysLeft();
       const fin = me.final, done = fin && (fin.status === 'pending' || fin.status === 'approved'), soon = !me.closed && dl != null && dl >= 0 && dl <= 14 && (!me.paid || !done);
-      return (i.announce ? '<div class="card" style="border-left:6px solid var(--green)"><h2>📣 Announcement</h2><p style="margin:0;white-space:pre-wrap">' + esc(i.announce) + '</p></div>' : '') +
+      return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 12px"><a href="#chat" style="display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;text-decoration:none;background:var(--green);color:#fff;font-weight:800;border-radius:14px;padding:14px 8px;font-size:1.05rem">💬 Chat</a><a href="#ann" id="annBtn" style="display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;text-decoration:none;background:var(--gold);color:#1c2a22;font-weight:800;border-radius:14px;padding:14px 8px;font-size:1.05rem">📣 Announcements</a></div>' + (i.announce ? '<div class="card" id="ann" style="border-left:6px solid var(--green)"><h2>📣 Announcement</h2><p style="margin:0;white-space:pre-wrap">' + esc(i.announce) + '</p></div>' : '<div class="card" id="ann"><h2>📣 Announcements</h2><p class="muted" style="margin:0">No announcements right now.</p></div>') +
         (soon ? '<div class="msg bad">⏰ ' + (dl === 0 ? 'Due today' : 'Only ' + dl + ' day' + (dl === 1 ? '' : 's') + ' left') + '! ' + [!me.paid ? 'Pay your dues and send your receipt' : '', !done ? 'finalize your SNA points' : ''].filter(Boolean).join(', and ') + ' by ' + esc(dueText()) + '.</div>' : '') +
         '<div class="card" style="border-left:6px solid var(--gold)"><h2>📌 ' + esc(me.term) + ' reminders</h2>' +
         (me.due ? '<p style="margin:0 0 8px"><b>📅 Due ' + esc(dueText()) + '</b><br><span class="muted">SNA points, dues and donations' + (me.closed ? ' — submissions are closed.' : dl != null && dl >= 0 ? ' · ' + (dl === 0 ? 'due today!' : dl + ' day' + (dl === 1 ? '' : 's') + ' left') : '') + '</span></p>' : '') +
@@ -295,6 +323,7 @@
       document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; draw(); });
       $('out1').onclick = () => { store.clear(); who = null; me = null; view = 'now'; signInView(); };
       if ($('fin')) $('fin').onclick = finalize;
+      if ($('chat')) { drawChat(); if (!draw.chatLoaded) { draw.chatLoaded = true; loadChat(); } if (location.hash === '#chat' && !draw.jumpedChat) { draw.jumpedChat = true; setTimeout(() => $('chat') && $('chat').scrollIntoView(), 500); } }
       if ($('events')) { drawEvents(); if (!evs.length || !draw.evLoaded) { draw.evLoaded = true; loadEvents(); } if (location.hash === '#events' && !draw.jumped) { draw.jumped = true; setTimeout(() => $('events') && $('events').scrollIntoView(), 400); } }
       document.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
         const box = document.querySelector('[data-fixbox="' + b.dataset.fix + '"]'); b.hidden = true;
@@ -309,7 +338,7 @@
       if ($('dSend')) wireDues();
       if ($('send')) wireAdd();
       function levelsCard() { return me.on_list ? '<div class="card"><h2>🎓 My points by level</h2><p class="muted" style="margin:0">Final, approved points. 5 in all = free graduation cords.</p><div class="lv">' + [0, 1, 2, 3, 4].map(k => '<div class="' + (k === L ? 'now' : '') + '"><small>L' + k + '</small><b>' + (P[k] != null ? Number(P[k]) : '–') + '</b></div>').join('') + '</div></div>' : ''; }
-      function nowView() { return reminders() + '<div class="card" id="events"></div>' +
+      function nowView() { return reminders() + '<div class="card" id="events"></div>' + '<div class="card" id="chat"></div>' +
         (me.paid ? '' : duesCard(rc)) +
         '<div class="card"><h2>📊 Level ' + (L >= 0 ? L : '') + ' running total · ' + esc(me.term) + '</h2>' +
           '<div class="total"><b>' + c.total + '</b><span class="muted">of 2 points approved</span></div><div class="bar"><i style="width:' + Math.min(100, c.total / 2 * 100) + '%"></i></div>' +
