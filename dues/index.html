@@ -64,8 +64,8 @@
     .pay:first-child { border-top: 0; }
     .linkbox { font-size: .82rem; word-break: break-word; background: var(--card); border: 1px dashed var(--line); padding: 8px; border-radius: 8px; white-space: pre-wrap; }
     .toast { display: flex; align-items: center; position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 99px; z-index: 20; font-size: .92rem; max-width: 90vw; }
-    nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-    nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .78rem; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
+    nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: grid; grid-template-columns: repeat(6, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+    nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .72rem; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
     nav#nav button span { font-size: 1.35rem; line-height: 1.2; filter: grayscale(1); opacity: .6; }
     nav#nav button.on { color: var(--navy); }
     nav#nav button.on span { filter: none; opacity: 1; }
@@ -166,7 +166,8 @@
       if (!settings.term_key) settings.term_key = termOfDate(today());
       members = m.data || []; payments = p.data || [];
       if (termOfDate(today()) > cur()) banner = 'It\'s a new semester. When you\'re ready, tap 🔄 Start ' + termName(cur() + 1) + ' to clear the list.';
-      if (location.hash === '#points') { mode = 'cords'; history.replaceState(null, '', location.pathname + location.search); draw(); pointsPanel(); } else draw();
+      if (location.hash === '#points') { mode = 'points'; history.replaceState(null, '', location.pathname + location.search); }
+      draw();
       if (!(Number(settings.amount) > 0)) editSettings(true);
     }
 
@@ -201,13 +202,14 @@
     function modeTabs() { return ''; }
     function drawNav() {
       let nav = $('nav'); if (!nav) { nav = document.createElement('nav'); nav.id = 'nav'; document.body.appendChild(nav); }
-      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords' + (ptsWaiting() ? ' •' + ptsWaiting() : '')], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"><span>' + ic + '</span>' + l + '</button>').join('');
+      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points' + (ptsWaiting() ? ' •' + ptsWaiting() : '')], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"><span>' + ic + '</span>' + l + '</button>').join('');
       nav.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; draw(); scrollTo(0, 0); });
       $('fab').hidden = mode !== 'dues';
     }
     function wireModes() { drawNav(); }
     function draw() {
       if (mode === 'cords') return drawCords();
+      if (mode === 'points') { $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · SNA points'; pointsPanel(); wireModes(); return; }
       if (mode === 'officers') return drawOfficers();
       if (mode === 'election') return drawElection();
       if (mode === 'snacks') return drawSnacks();
@@ -444,7 +446,7 @@
       document.querySelectorAll('[data-c]').forEach(r => r.onclick = () => cordsEditor(r.dataset.c));
       $('find').oninput = e => { find = e.target.value; const pos = e.target.selectionStart; draw(); $('find').focus(); $('find').setSelectionRange(pos, pos); };
       $('cGrad').onclick = gradList;
-      $('cPts').onclick = () => pointsPanel();
+      $('cPts').onclick = () => { mode = 'points'; draw(); scrollTo(0, 0); };
       $('cStu').onclick = () => { const link = location.href.split('#')[0].replace(/[^/]*$/, '') + 'cords.html?t=' + settings.student_token; open('<h2>💚 Student cords link</h2><p class="helper">ATU SNA page in green and gold. Students pick their level and see each classmate\'s points by level, their total, and whether they\'ve earned free cords. It updates as soon as you change points. It uses the same private key as the student paid list, so making a new paid-list link changes this one too.</p><div class="linkbox">' + esc(link) + '</div><div class="actions"><button type="button" class="btn small" id="csCopy">Copy link</button><a class="btn ghost small" href="' + esc(link) + '" target="_blank" rel="noopener">Open it</a><button type="button" class="btn ghost small" id="csX">Close</button></div>'); $('csCopy').onclick = () => copy(link, 'Cords link copied ✓'); $('csX').onclick = close; };
       $('cPdf').onclick = () => pointsUpload(classFilter !== 'all' ? Number(classFilter) : classes[0]);
       $('cCsv').onclick = () => {
@@ -1020,7 +1022,7 @@
       const itemLine = (l, btns) => '<div class="pay"><span><b>' + esc(PK[l.kind]) + '</b>' + (l.what ? ' · ' + esc(l.what) : '') + (pDetail(l) ? ' · ' + esc(pDetail(l)) : '') + ((l.files || []).length ? ' <button type="button" class="btn ghost small" data-pf="' + l.id + '">📎 ' + l.files.length + '</button>' : '') + '<br><small class="helper" style="margin:0">' + [l.on_date ? fmtDate(l.on_date) : '', l.proof ? 'Proof: ' + l.proof : '', (l.status === 'pending' ? 'waiting on ' : l.status === 'approved' ? '✓ ' : '✗ ') + (l.decided_by || apName(l.approver_id)), l.note ? '“' + l.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</small></span>' + (btns || '') + '</div>';
       const stuLink = location.href.split('#')[0].replace(/[^/]*$/, '') + 'points.html?t=' + settings.student_token;
       const apLink = a => location.href.split('#')[0].replace(/[^/]*$/, '') + 'approve.html?f=' + a.token;
-      open('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
+      (mode === 'points' ? html => { close(); $('view').innerHTML = '<div class="card">' + html + '</div>'; scrollTo(0, 0); } : open)('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
         '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button><button type="button" class="btn" id="pEvents">📅 Events, sign-ups & check-in</button></div>' +
         '<div class="actions"><button type="button" class="btn ghost small" id="pReport">📊 Level report</button><button type="button" class="btn ghost small" id="pMail">📧 Email reminders</button><button type="button" class="btn ghost small" id="pSet">⚙️ Dates, meetings & announcement</button></div>' +
         '<p class="helper" style="margin:2px 0 0">📅 Due ' + (settings.pt_due ? esc(new Date(settings.pt_due).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/Chicago' })) + ' by midnight' : 'date not set') + ((settings.sna_info || {}).announce ? ' · 📣 announcement on' : '') + '</p>' +
@@ -1046,7 +1048,7 @@
           '<div class="actions"><button type="button" class="btn ghost small" id="actMore">➕ Another</button><button type="button" class="btn small" id="actSave">Save activities</button></div></details>' +
         '<details style="margin-top:10px"><summary><b>Student link</b></summary><p class="helper">The student page already has a “My SNA points” button. This goes straight to it.</p><div class="linkbox">' + esc(stuLink) + '</div><div class="actions"><button type="button" class="btn small" id="pLinkC">Copy link</button></div></details>' +
         '<div class="actions"><button type="button" class="btn ghost" id="pX">Close</button></div>');
-      $('pX').onclick = close;
+      if (mode === 'points') $('pX').hidden = true; else $('pX').onclick = close;
       $('pLinkC').onclick = () => copy(stuLink, 'Points link copied ✓');
       document.querySelectorAll('.aX').forEach(b => b.onclick = () => b.parentNode.remove());
       $('actMore').onclick = () => { const d = document.querySelector('.actRow').cloneNode(true); d.querySelector('.aN').value = ''; d.querySelector('.aR').value = '0.1'; d.querySelector('.aX').onclick = () => d.remove(); $('actRows').appendChild(d); d.querySelector('.aN').focus(); };
