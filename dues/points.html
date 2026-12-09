@@ -183,12 +183,18 @@
             (e.details ? '<p style="margin:6px 0 0;white-space:pre-wrap">' + esc(e.details) + '</p>' : '') +
             (e.shifts.length ? '<div style="margin-top:8px">' + e.shifts.map(sh => { const left = sh.slots - sh.taken;
               return '<div class="item" style="align-items:center"><span><b>' + clock(sh.start) + '–' + clock(sh.end) + '</b><br><span class="muted">' + sh.taken + ' of ' + sh.slots + ' filled' + (sh.names.length ? ' · ' + esc(sh.names.join(', ')) : '') + '</span></span>' +
-                (sh.mine ? '<button type="button" class="chip on" data-shl="' + sh.id + '">✓ Signed up · Cancel</button>' : left > 0 && e.window !== 'over' ? '<button type="button" class="chip" data-shj="' + sh.id + '">Sign up</button>' : '<span class="tag pending">' + (left > 0 ? 'OVER' : 'FULL') + '</span>') + '</div>'; }).join('') + '</div>' : '') +
+                (sh.mine ? '<button type="button" class="chip on" data-shl="' + sh.id + '">✓ Signed up · Cancel</button>'
+                  : e.window === 'over' ? '<span class="tag pending">OVER</span>'
+                  : left > 0 ? '<button type="button" class="chip" data-shj="' + sh.id + '">Sign up</button>'
+                  : sh.my_wait ? '<button type="button" class="chip" data-shu="' + sh.id + '">Waitlist #' + sh.my_wait + ' · Leave</button>'
+                  : '<button type="button" class="chip" data-shw="' + sh.id + '">FULL · Join waitlist' + (sh.waiting ? ' (' + sh.waiting + ')' : '') + '</button>') + '</div>'; }).join('') + '</div>' : '') +
             ci + fix + '</div>'; }).join('') : '<p class="muted">No upcoming events yet.</p>');
       if ($('pushOn')) $('pushOn').onclick = () => turnOnAlerts($('pushOn'));
       const go = async (fn, body) => { box.querySelectorAll('button').forEach(b => b.disabled = true); try { const r = await rpc(fn, body); evMsg = note(r.ok, esc(r.msg)); } catch (e) { evMsg = note(false, 'Something went wrong. Please try again.'); } loadEvents(); if (fn === 'dues_checkin') load(); };
       box.querySelectorAll('[data-shj]').forEach(b => b.onclick = () => go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shj, p_action: 'join' }));
-      box.querySelectorAll('[data-shl]').forEach(b => b.onclick = () => { if (confirm('Cancel this shift?')) go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shl, p_action: 'leave' }); });
+      box.querySelectorAll('[data-shw]').forEach(b => b.onclick = () => go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shw, p_action: 'wait' }));
+      box.querySelectorAll('[data-shu]').forEach(b => b.onclick = () => go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shu, p_action: 'unwait' }));
+            box.querySelectorAll('[data-shl]').forEach(b => b.onclick = () => { if (confirm('Cancel this shift?')) go('dues_shift_signup', { p_token: token, p_email: who.email, p_shift: b.dataset.shl, p_action: 'leave' }); });
       box.querySelectorAll('[data-ci]').forEach(b => b.onclick = () => go('dues_checkin', { p_etoken: b.dataset.et, p_email: who.email, p_action: b.dataset.ci }));
     }
     function reminders() {

@@ -194,6 +194,7 @@
       settings.term_key = to; settings.due_date = null; filter = 'all';
       banner = '🔄 ' + termName(to) + ' started. ' + keep.length + ' paid-ahead students moved up a level. Add the rest as they pay with ➕ Add a student.';
       draw();
+      setTimeout(() => ptsSettings(true), 400);
     }
 
     // ---- main screen ----
@@ -670,8 +671,18 @@
             if (sheet.date && /^\d{4}-\d{2}-\d{2}$/.test(sheet.date) && !$('shDate').dataset.touched) $('shDate').value = sheet.date;
           } else {
             const why = r && r.data && r.data.error;
-            note = why === 'no-key' ? 'Automatic reading isn\'t turned on (it needs the same reading key as your recipe reader). ' : why ? why + ' ' : 'Couldn\'t read it automatically. ';
+            note = why === 'no-key' ? '' : why ? why + ' ' : '';
             if (isPdf) lines = await readPdfLines(file);
+            if (isImg) {
+              // Free reader on this device (best on typed or neatly printed names)
+              try {
+                $('shMsg').textContent = 'Reading the photo on this device… (up to a minute)';
+                await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+                const w = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') $('shMsg').textContent = 'Reading the photo… ' + Math.round(m.progress * 100) + '%'; } });
+                const { data } = await w.recognize(keep); await w.terminate();
+                lines = String(data.text || '').split(/\n+/).map(x => x.trim()).filter(Boolean);
+              } catch (e) { lines = null; }
+            }
             rows = lines ? sheetFromLines(lines) : [];
             note += rows.length ? 'I matched these from the file\'s text — check them.' : 'Add the students by hand below.';
           }
@@ -750,10 +761,12 @@
     }
 
     // ---- Due date, Cash App, meetings and announcement (what students see) ----
-    function ptsSettings() {
-      const i = settings.sna_info || {}, due = settings.pt_due ? new Date(settings.pt_due).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : '';
+    function ptsSettings(newTerm) {
+      const tStart = new Date(Math.floor(cur() / 2) + (cur() % 2 ? '-08-01' : '-01-01') + 'T00:00:00-06:00');
+      const i = settings.sna_info || {}, due = settings.pt_due && new Date(settings.pt_due) >= tStart ? new Date(settings.pt_due).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : '';
+      if (newTerm) i.meetings = (i.meetings || []).filter(m => m.at && new Date(m.at) >= tStart);
       const mrow = m => '<div class="mRow" style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin:6px 0"><input type="date" class="mD" value="' + esc(m.date || '') + '"><input type="time" class="mT" value="' + esc(m.time || '') + '"><button type="button" class="btn ghost small mX" aria-label="Remove">✕</button><input class="mU" placeholder="Webex link" value="' + esc(m.url || '') + '" style="grid-column:1/-1"></div>';
-      open('<h2>⚙️ Dates, meetings & announcement</h2><p class="helper">Students see these on their SNA pages. After the due date, students can\'t send points, dues receipts or donations.</p>' +
+      open('<h2>⚙️ Dates, meetings & announcement</h2>' + (newTerm || !due ? '<div class="card" style="border-left:6px solid var(--red);margin:6px 0"><b>📅 ' + termName(cur()) + ':</b> set the due date and meetings for this semester so students see the right dates.</div>' : '') + '<p class="helper">Students see these on their SNA pages. After the due date, students can\'t send points, dues receipts or donations.</p>' +
         '<label>Points, dues & donations due (by midnight Central)<input id="sDue" type="date" value="' + esc(due) + '"></label>' +
         '<label>Cash App<input id="sCash" value="' + esc(i.cashapp || '$atunursing') + '" placeholder="$atunursing"></label>' +
         '<label>SNA meetings (Webex)</label><div id="mRows">' + (i.meetings || []).map(mrow).join('') + '</div><div class="actions"><button type="button" class="btn ghost small" id="mAdd">➕ Add a meeting</button></div>' +
@@ -775,17 +788,18 @@
     }
 
     // ---- SNA events with QR check-in ----
-    let pEvents = [], pShifts = [], pSignups = [];
+    let pEvents = [], pShifts = [], pSignups = [], pWait = [];
+    const shRow = (a, b, n, id) => '<div class="shRow"' + (id ? ' data-sid="' + id + '"' : '') + ' style="display:grid;grid-template-columns:1fr 1fr 70px auto;gap:6px;margin:6px 0;align-items:center"><input type="time" class="shA" value="' + (a || '') + '" aria-label="Shift start"><input type="time" class="shB" value="' + (b || '') + '" aria-label="Shift end"><input class="shN" inputmode="numeric" value="' + (n || 2) + '" aria-label="Students needed"><button type="button" class="btn ghost small shX" aria-label="Remove">✕</button></div>';
     async function loadEvents() {
-      const [e, sh, su] = await Promise.all([sb.from('dues_events').select('*').order('on_date', { ascending: false }), sb.from('dues_shifts').select('*').order('start_time'), sb.from('dues_signups').select('*').order('created_at')]);
-      if (!e.error) pEvents = e.data || []; if (!sh.error) pShifts = sh.data || []; if (!su.error) pSignups = su.data || [];
+      const [e, sh, su, wl] = await Promise.all([sb.from('dues_events').select('*').order('on_date', { ascending: false }), sb.from('dues_shifts').select('*').order('start_time'), sb.from('dues_signups').select('*').order('created_at'), sb.from('dues_waitlist').select('*').order('created_at')]);
+      if (!e.error) pEvents = e.data || []; if (!sh.error) pShifts = sh.data || []; if (!su.error) pSignups = su.data || []; if (!wl.error) pWait = wl.data || [];
     }
     const evWhen = e => fmtDate(e.on_date) + (e.start_time ? ' · ' + ampm(e.start_time) + (e.end_time ? '–' + ampm(e.end_time) : '') : '');
     async function eventsPanel() {
       await loadEvents();
       const acts = actsList();
-      const shRow = (a, b, n) => '<div class="shRow" style="display:grid;grid-template-columns:1fr 1fr 70px auto;gap:6px;margin:6px 0;align-items:center"><input type="time" class="shA" value="' + (a || '') + '" aria-label="Shift start"><input type="time" class="shB" value="' + (b || '') + '" aria-label="Shift end"><input class="shN" inputmode="numeric" value="' + (n || 2) + '" aria-label="Students needed"><button type="button" class="btn ghost small shX" aria-label="Remove">✕</button></div>';
       open('<h2>📍 Events, sign-ups & check-in</h2><p class="helper">Students get a phone alert when you add an event (if they turned alerts on), and reminders the day before and an hour before their shift. Check-in opens 15 minutes before the start and closes 30 minutes after the end.</p>' +
+        '<div class="actions"><button type="button" class="btn ghost small" id="evOff">🧑‍🤝‍🧑 Officer link</button><button type="button" class="btn ghost small" id="evRep">📊 Hours report</button><button type="button" class="btn ghost small" id="evCsv">⬇ Hours spreadsheet</button></div>' +
         '<details class="card" style="margin:8px 0"' + (pEvents.length ? '' : ' open') + '><summary style="cursor:pointer"><b>➕ New event</b></summary>' +
         '<label>Activity (sets points per hour)</label><select id="evAct" style="width:100%">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
         '<div id="evOther" style="display:' + (acts.length ? 'none' : 'grid') + ';grid-template-columns:2fr 1fr;gap:6px;margin-top:6px"><input id="evName" placeholder="Event name"><input id="evRate" inputmode="decimal" value="0.1" aria-label="Points per hour"></div>' +
@@ -797,11 +811,14 @@
         '<div class="actions"><button type="button" class="btn" id="evMake">Create event</button></div></details>' +
         (pEvents.length ? pEvents.map(e => { const ins = pLog.filter(l => l.event_id === e.id), here = ins.filter(l => !l.time_out), shs = pShifts.filter(x => x.event_id === e.id), need = shs.reduce((t, x) => t + x.slots, 0), have = pSignups.filter(x => x.event_id === e.id).length;
           return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(e.name) + '</b><span class="tag ' + (e.open ? 'paid' : 'grad') + '">' + (e.open ? 'Check-in on' : 'Check-in off') + '</span></div><small class="helper" style="margin:0">' + esc(evWhen(e)) + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + Number(e.rate) + ' pt/hr' + (shs.length ? ' · <b>' + have + ' of ' + need + ' signed up</b>' : '') + ' · ' + ins.length + ' checked in' + (here.length ? ' (' + here.length + ' still here)' : '') + '</small>' +
-            '<div class="actions"><button type="button" class="btn small" data-evqr="' + e.id + '">🔳 QR & link</button><button type="button" class="btn ghost small" data-evmail="' + e.id + '">✉️ Email students</button><button type="button" class="btn ghost small" data-evlist="' + e.id + '">👥 Sign-ups & check-ins</button><button type="button" class="btn ghost small" data-evtog="' + e.id + '">' + (e.open ? 'Turn check-in off' : 'Turn check-in on') + '</button><button type="button" class="btn ghost small" data-evdel="' + e.id + '" aria-label="Delete event">🗑</button></div></div>'; }).join('') : '<p class="helper">No events yet.</p>') +
+            '<div class="actions"><button type="button" class="btn small" data-evqr="' + e.id + '">🔳 QR & link</button><button type="button" class="btn ghost small" data-evmail="' + e.id + '">✉️ Email students</button><button type="button" class="btn ghost small" data-evlist="' + e.id + '">👥 Sign-ups & check-ins</button><button type="button" class="btn ghost small" data-evedit="' + e.id + '">✏️ Edit</button><button type="button" class="btn ghost small" data-evtog="' + e.id + '">' + (e.open ? 'Turn check-in off' : 'Turn check-in on') + '</button><button type="button" class="btn ghost small" data-evdel="' + e.id + '" aria-label="Delete event">🗑</button></div></div>'; }).join('') : '<p class="helper">No events yet.</p>') +
         '<div class="actions"><button type="button" class="btn ghost" id="evX">Back</button></div>');
       const wireSh = () => document.querySelectorAll('.shX').forEach(b => b.onclick = () => b.parentNode.remove());
       wireSh();
       $('evX').onclick = () => pointsPanel();
+      $('evOff').onclick = () => officerLink();
+      $('evRep').onclick = () => hoursReport(false);
+      $('evCsv').onclick = () => hoursReport(true);
       $('evAct').onchange = () => { $('evOther').style.display = $('evAct').value === '' ? 'grid' : 'none'; };
       $('evSign').onchange = () => { $('evShifts').hidden = !$('evSign').checked; if ($('evSign').checked && $('evStart').value && !document.querySelector('.shA').value) { document.querySelector('.shA').value = $('evStart').value; document.querySelector('.shB').value = $('evEnd').value; } };
       $('shAdd').onclick = () => { const last = [...document.querySelectorAll('.shRow')].pop(); $('shRows').insertAdjacentHTML('beforeend', shRow(last ? last.querySelector('.shB').value : '', '', last ? last.querySelector('.shN').value : 2)); wireSh(); };
@@ -822,9 +839,66 @@
       };
       document.querySelectorAll('[data-evqr]').forEach(b => b.onclick = () => eventQr(pEvents.find(e => e.id === b.dataset.evqr)));
       document.querySelectorAll('[data-evlist]').forEach(b => b.onclick = () => eventList(pEvents.find(e => e.id === b.dataset.evlist)));
+      document.querySelectorAll('[data-evedit]').forEach(b => b.onclick = () => eventEdit(pEvents.find(e => e.id === b.dataset.evedit)));
       document.querySelectorAll('[data-evmail]').forEach(b => b.onclick = () => eventEmail(pEvents.find(e => e.id === b.dataset.evmail)));
       document.querySelectorAll('[data-evtog]').forEach(b => b.onclick = async () => { const e = pEvents.find(x => x.id === b.dataset.evtog); if (fail(await sb.from('dues_events').update({ open: !e.open }).eq('id', e.id))) return; toast(e.open ? 'Check-in turned off' : 'Check-in turned on (it still only opens during the event)'); eventsPanel(); });
       document.querySelectorAll('[data-evdel]').forEach(b => b.onclick = async () => { const e = pEvents.find(x => x.id === b.dataset.evdel), n = pLog.filter(l => l.event_id === e.id).length; if (!confirm('Delete ' + e.name + ' (' + fmtDate(e.on_date) + ')? Its sign-ups are removed.' + (n ? ' The ' + n + ' check-in(s) stay on students\' records.' : ''))) return; if (fail(await sb.from('dues_events').delete().eq('id', e.id))) return; toast('Deleted'); eventsPanel(); });
+    }
+    function eventEdit(e) {
+      const shs = pShifts.filter(x => x.event_id === e.id);
+      open('<h2>✏️ Edit ' + esc(e.name) + '</h2>' +
+        '<div style="display:grid;grid-template-columns:2fr 1fr;gap:6px"><label>Event name<input id="edName" value="' + esc(e.name) + '"></label><label>Points/hr<input id="edRate" inputmode="decimal" value="' + Number(e.rate) + '"></label></div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Date<input id="edDate" type="date" value="' + e.on_date + '"></label><label>Starts<input id="edStart" type="time" value="' + esc(e.start_time) + '"></label><label>Ends<input id="edEnd" type="time" value="' + esc(e.end_time) + '"></label></div>' +
+        '<label>Location<input id="edLoc" value="' + esc(e.location) + '"></label>' +
+        '<label>Details for students<textarea id="edDet" rows="2" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">' + esc(e.details) + '</textarea></label>' +
+        '<h3 style="margin:12px 0 4px">Shifts</h3><p class="helper" style="margin:0">Start, end, and students needed. Adding spots moves people up from the waitlist automatically.</p><div style="display:grid;grid-template-columns:1fr 1fr 70px auto;gap:6px;font-size:.8rem;color:var(--muted);margin-top:6px"><span>Starts</span><span>Ends</span><span>Students</span><span></span></div>' +
+        '<div id="shRows">' + shs.map(x => shRow(x.start_time, x.end_time, x.slots, x.id)).join('') + '</div><div class="actions"><button type="button" class="btn ghost small" id="shAdd">➕ Add a shift</button></div>' +
+        '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="edTell" checked style="width:20px;height:20px"> Alert signed-up students if the date, time or place changes</label>' +
+        '<div class="actions"><button type="button" class="btn" id="edSave">Save changes</button><button type="button" class="btn ghost" id="edX">Cancel</button></div>');
+      const wire = () => document.querySelectorAll('.shX').forEach(b => b.onclick = () => { const id = b.parentNode.dataset.sid, n = id ? pSignups.filter(y => y.shift_id === id).length : 0; if (n && !confirm('Remove this shift? ' + n + ' student' + (n > 1 ? 's are' : ' is') + ' signed up for it.')) return; b.parentNode.remove(); });
+      wire();
+      $('shAdd').onclick = () => { const last = [...document.querySelectorAll('.shRow')].pop(); $('shRows').insertAdjacentHTML('beforeend', shRow(last ? last.querySelector('.shB').value : $('edStart').value, '', last ? last.querySelector('.shN').value : 2)); wire(); };
+      $('edX').onclick = () => eventsPanel();
+      $('edSave').onclick = async () => {
+        const rows = [...document.querySelectorAll('.shRow')].map(r => ({ id: r.dataset.sid || null, start_time: r.querySelector('.shA').value, end_time: r.querySelector('.shB').value, slots: Math.max(1, Math.round(Number(r.querySelector('.shN').value) || 1)) })).filter(x => x.start_time && x.end_time);
+        if (rows.some(x => x.end_time <= x.start_time)) { toast('Each shift has to end after it starts'); return; }
+        const st = rows.length ? rows.map(x => x.start_time).sort()[0] : $('edStart').value, en = rows.length ? rows.map(x => x.end_time).sort().pop() : $('edEnd').value;
+        if (st && en && en <= st) { toast('The end time has to be after the start time'); return; }
+        const row = { name: $('edName').value.trim() || e.name, rate: Number($('edRate').value) > 0 ? Number($('edRate').value) : e.rate, on_date: $('edDate').value || e.on_date, start_time: st || '', end_time: en || '', location: $('edLoc').value.trim(), details: $('edDet').value.trim() };
+        $('edSave').disabled = true;
+        if (fail(await sb.from('dues_events').update(row).eq('id', e.id))) { $('edSave').disabled = false; return; }
+        const keep = rows.filter(x => x.id).map(x => x.id), gone = shs.filter(x => !keep.includes(x.id)).map(x => x.id);
+        if (gone.length && fail(await sb.from('dues_shifts').delete().in('id', gone))) return;
+        for (const x of rows.filter(x => x.id)) { const old = shs.find(y => y.id === x.id); if (old.start_time !== x.start_time || old.end_time !== x.end_time || old.slots !== x.slots) { if (fail(await sb.from('dues_shifts').update({ start_time: x.start_time, end_time: x.end_time, slots: x.slots, alert_day: false, alert_hour: false }).eq('id', x.id))) return; } }
+        const add = rows.filter(x => !x.id).map(x => ({ owner: user.id, event_id: e.id, start_time: x.start_time, end_time: x.end_time, slots: x.slots }));
+        if (add.length && fail(await sb.from('dues_shifts').insert(add))) return;
+        const moved = row.on_date !== e.on_date || row.start_time !== e.start_time || row.end_time !== e.end_time || row.location !== e.location || rows.some(x => { const o = shs.find(y => y.id === x.id); return o && (o.start_time !== x.start_time || o.end_time !== x.end_time); });
+        const what = moved && $('edTell').checked ? 'Now ' + fmtDate(row.on_date) + (row.start_time ? ', ' + ampm(row.start_time) + (row.end_time ? '–' + ampm(row.end_time) : '') : '') + (row.location ? ' · ' + row.location : '') + '. Check your shift in the SNA app.' : '';
+        const r = await sb.rpc('dues_event_changed', { p_event: e.id, p_what: what });
+        toast('Saved ✓' + (r.data && r.data.moved ? ' · ' + r.data.moved + ' moved up from the waitlist' : '') + (what ? ' · signed-up students alerted' : ''));
+        await loadEvents(); eventsPanel();
+      };
+    }
+    function officerLink() {
+      const link = location.href.split('#')[0].replace(/[^/]*$/, '') + 'officers.html?o=' + settings.officer_token;
+      open('<h2>🧑‍🤝‍🧑 Officer link</h2><p class="helper">For SNA officers running events. They see upcoming events, who signed up for each shift (and the waitlist), and can check students in and out on the day of the event. They <b>can\'t</b> see dues, money, receipts or points totals. Each officer types their name, and it\'s saved with every check-in they do.</p><div class="linkbox">' + esc(link) + '</div>' +
+        '<div class="actions"><button type="button" class="btn small" id="olCopy">Copy link</button><a class="btn ghost small" href="' + esc(link) + '" target="_blank" rel="noopener">Open it</a><button type="button" class="btn ghost small" id="olNew">Make a new link</button><button type="button" class="btn ghost small" id="olX">Back</button></div><p class="helper">Make a new link if it gets shared too far; the old one stops working.</p>');
+      $('olCopy').onclick = () => copy(link, 'Officer link copied ✓');
+      $('olX').onclick = () => eventsPanel();
+      $('olNew').onclick = async () => { if (!confirm('Make a new officer link? The old one stops working.')) return; const t = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); if (fail(await sb.from('dues_settings').update({ officer_token: t }).eq('owner', user.id))) return; settings.officer_token = t; toast('New officer link made ✓'); officerLink(); };
+    }
+    function hoursReport(csv) {
+      const T = cur(), evs = pEvents.slice().sort((a, b) => a.on_date.localeCompare(b.on_date) || String(a.start_time).localeCompare(String(b.start_time)));
+      const rows = evs.map(e => { const ins = pLog.filter(l => l.event_id === e.id), done = ins.filter(l => l.status === 'approved'), hrs = done.reduce((t, l) => t + Number(l.hours || 0), 0), shs = pShifts.filter(x => x.event_id === e.id);
+        return { e, ins, done, hrs: Math.round(hrs * 100) / 100, pts: Math.round(done.reduce((t, l) => t + Number(l.hours || 0) * Number(l.rate || 0), 0) * 100) / 100, need: shs.reduce((t, x) => t + x.slots, 0), signed: pSignups.filter(x => x.event_id === e.id).length }; });
+      const tot = rows.reduce((a, r) => ({ n: a.n + r.done.length, h: a.h + r.hrs, p: a.p + r.pts }), { n: 0, h: 0, p: 0 });
+      if (!csv) popup(PAGE('SNA event hours ' + termName(T), '<div class="hdr"><h1>ATU <span>SNA</span> · Event hours</h1><div>' + termName(T) + ' · printed ' + new Date().toLocaleDateString() + '</div></div><main>' +
+        '<p><b>' + rows.length + '</b> events · <b>' + tot.n + '</b> student check-ins · <b>' + Math.round(tot.h * 100) / 100 + '</b> volunteer hours · <b>' + Math.round(tot.p * 100) / 100 + '</b> SNA points earned (before the 2-point limit)</p>' +
+        '<table><tr><th>Date</th><th>Event</th><th class="n">Signed up</th><th class="n">Came</th><th class="n">Hours</th><th class="n">Points</th></tr>' +
+        rows.map(r => '<tr><td>' + esc(fmtDate(r.e.on_date)) + '</td><td>' + esc(r.e.name) + (r.e.location ? '<br><span class="sub">' + esc(r.e.location) + '</span>' : '') + '</td><td class="n">' + (r.need ? r.signed + ' / ' + r.need : '–') + '</td><td class="n">' + r.done.length + (r.ins.length > r.done.length ? '<br><span class="sub">+' + (r.ins.length - r.done.length) + ' open</span>' : '') + '</td><td class="n">' + r.hrs + '</td><td class="n">' + r.pts + '</td></tr>').join('') + '</table>' +
+        rows.filter(r => r.done.length).map(r => '<h2>' + esc(r.e.name) + ' · ' + esc(fmtDate(r.e.on_date)) + '</h2><table><tr><th>Student</th><th>In–out</th><th class="n">Hours</th></tr>' + r.done.sort((a, b) => a.name.localeCompare(b.name)).map(l => '<tr><td>' + esc(l.name) + '</td><td>' + ampm(l.time_in) + '–' + ampm(l.time_out) + '</td><td class="n">' + Number(l.hours) + '</td></tr>').join('') + '</table>').join('') +
+        '<button onclick="print()">🖨 Print or save as PDF</button></main>'));
+      if (csv) sendFile('SNA event hours ' + termName(T) + '.csv', [['Date', 'Event', 'Location', 'Student', 'Level', 'In', 'Out', 'Hours', 'Points/hr', 'Points']].concat(rows.flatMap(r => r.done.map(l => [r.e.on_date, r.e.name, r.e.location, l.name, l.lvl, l.time_in, l.time_out, Number(l.hours), Number(l.rate), Math.round(l.hours * l.rate * 100) / 100]))).map(csvLine).join('\n'));
     }
     function eventEmail(e) {
       const base = location.href.split('#')[0].replace(/[^/]*$/, ''), signup = base + 'points.html?t=' + settings.student_token + '#events', shs = pShifts.filter(x => x.event_id === e.id);
@@ -850,7 +924,7 @@
       const ins = pLog.filter(l => l.event_id === e.id).sort((a, b) => a.name.localeCompare(b.name));
       const shs = pShifts.filter(x => x.event_id === e.id);
       open('<h2>👥 ' + esc(e.name) + '</h2>' +
-        (shs.length ? '<h3 style="margin:8px 0 4px">Sign-ups</h3>' + shs.map(x => { const su = pSignups.filter(y => y.shift_id === x.id); return '<div class="pay"><span><b>' + ampm(x.start_time) + '–' + ampm(x.end_time) + '</b> · ' + su.length + ' of ' + x.slots + (su.length >= x.slots ? ' · <span style="color:var(--green);font-weight:700">full</span>' : '') + '<br><small class="helper" style="margin:0">' + (su.length ? su.map(y => esc(y.name) + (pLog.some(l => l.event_id === e.id && l.member_id === y.member_id) ? ' ✓' : '')).join('; ') : 'No one yet') + '</small></span></div>'; }).join('') + '<p class="helper">✓ = checked in.</p>' : '') +
+        (shs.length ? '<h3 style="margin:8px 0 4px">Sign-ups</h3>' + shs.map(x => { const su = pSignups.filter(y => y.shift_id === x.id); return '<div class="pay"><span><b>' + ampm(x.start_time) + '–' + ampm(x.end_time) + '</b> · ' + su.length + ' of ' + x.slots + (su.length >= x.slots ? ' · <span style="color:var(--green);font-weight:700">full</span>' : '') + '<br><small class="helper" style="margin:0">' + (su.length ? su.map(y => esc(y.name) + (pLog.some(l => l.event_id === e.id && l.member_id === y.member_id) ? ' ✓' : '')).join('; ') : 'No one yet') + (pWait.some(w => w.shift_id === x.id) ? '<br>Waitlist: ' + pWait.filter(w => w.shift_id === x.id).map((w, i) => (i + 1) + '. ' + esc(w.name)).join('; ') : '') + '</small></span></div>'; }).join('') + '<p class="helper">✓ = checked in.</p>' : '') +
         '<h3 style="margin:12px 0 4px">Check-ins</h3><p class="helper">' + esc(evWhen(e)) + ' · ' + ins.length + ' checked in. For anyone who forgot to check out, type the time they left and save.</p>' +
         (ins.length ? ins.map(l => '<div class="pay"><span><b>' + esc(l.name) + '</b> <small class="helper">L' + esc(l.lvl) + '</small><br><small class="helper" style="margin:0">In ' + ampm(l.time_in) + (l.time_out ? ' · out ' + ampm(l.time_out) + ' · ' + Number(l.hours) + ' hr = ' + Math.round(l.hours * l.rate * 100) / 100 + ' pts' : ' · still checked in') + '</small></span>' + (l.time_out ? (l.status === 'pending' ? '<span class="tag unpaid">Times to OK</span>' : l.status === 'denied' ? '<span class="tag grad">Not OK</span>' : '<span class="tag paid">Done</span>') : '<span style="white-space:nowrap"><input type="time" data-eo="' + l.id + '" style="width:auto"> <button type="button" class="btn small" data-eos="' + l.id + '">Save</button></span>') + '</div>').join('') : '<p class="helper">No one has checked in yet.</p>') +
         '<div class="actions"><button type="button" class="btn ghost" id="elX">Back</button></div>');

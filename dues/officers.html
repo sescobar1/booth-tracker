@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ATU SNA · Officers</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#046A38">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <style>
+    :root { --green: #046A38; --gold: #FFC72C; --gold-soft: #fff4d1; --bg: #f5f7f4; --card: #fff; --ink: #1c2a22; --muted: #5f6f66; --line: #dfe6e1; --red: #a43c2c; --red-soft: #fbe9e5; --green-soft: #e3f2e9; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f1712; --card: #17221b; --ink: #e9f1ec; --muted: #9fb3a7; --line: #26362c; --gold-soft: #3a3012; --red-soft: #3b1f1a; --green-soft: #173323; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    header { background: var(--green); color: #fff; text-align: center; padding: calc(22px + env(safe-area-inset-top)) 16px 16px; border-bottom: 6px solid var(--gold); }
+    header h1 { margin: 0; font-size: 1.8rem; letter-spacing: .04em; }
+    header h1 span { color: var(--gold); }
+    header p { margin: 4px 0 0; font-weight: 600; }
+    main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
+    h2 { margin: 0 0 4px; font-size: 1.15rem; color: var(--green); }
+    @media (prefers-color-scheme: dark) { h2 { color: var(--gold); } }
+    h3 { margin: 12px 0 4px; font-size: 1rem; }
+    .muted { color: var(--muted); font-size: .9rem; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 99px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+    .chip.on { background: var(--green); border-color: var(--green); color: #fff; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); }
+    .b { border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; font-weight: 700; cursor: pointer; background: var(--green); color: #fff; white-space: nowrap; }
+    .b.gold { background: var(--gold); color: #1c2a22; }
+    .b:disabled { opacity: .45; }
+    .ok { color: var(--green); font-weight: 700; font-size: .9rem; white-space: nowrap; }
+    input, select { width: 100%; font: inherit; padding: 10px 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+    .msg { border-radius: 12px; padding: 10px 14px; margin: 10px 0; font-weight: 600; }
+    .msg.ok { background: var(--green-soft); color: var(--green); }
+    .msg.bad { background: var(--red-soft); color: var(--red); }
+  </style>
+</head>
+<body>
+  <header><h1>ATU <span>SNA</span></h1><p id="sub">Officers · events & check-in</p></header>
+  <main id="view"><p class="muted">Loading…</p></main>
+  <script src="config.js"></script>
+  <script>
+  // SNA officers: see event sign-ups and check students in and out at events. No dues, money or points totals.
+  (function () {
+    const CFG = window.DUES_CONFIG.sync, $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const ot = new URLSearchParams(location.search).get('o') || '';
+    const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    const clock = t => { if (!t) return ''; const [h, m] = String(t).split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
+    const day = d => new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    if (!/^[0-9a-f]{32}$/.test(ot)) { $('view').innerHTML = '<div class="card">This officer link isn\'t complete. Ask Dr. Escobar for it again.</div>'; return; }
+    let d, pick = '', msg = '', me = ''; try { me = localStorage.getItem('snaOfficerName') || ''; } catch (e) {}
+    const load = () => rpc('dues_officer_view', { p_otoken: ot }).then(x => { if (!x) { $('view').innerHTML = '<div class="card">This officer link no longer works. Ask Dr. Escobar for a new one.</div>'; return; } d = x; if (!pick || !d.events.some(e => e.id === pick)) { const t = d.events.find(e => e.date >= d.today); pick = t ? t.id : (d.events[0] || {}).id || ''; } draw(); }).catch(() => { $('view').innerHTML = '<div class="card">Couldn\'t load right now. Try again in a minute.</div>'; });
+    function draw() {
+      $('sub').textContent = 'Officers · ' + d.term;
+      if (!me) {
+        $('view').innerHTML = '<div class="card"><h2>Who\'s using this?</h2><p class="muted">Your name is saved with each check-in you do.</p><input id="nm" placeholder="Your name"><button type="button" class="b" id="nmGo" style="margin-top:10px;width:100%;padding:12px">Continue</button></div>';
+        $('nmGo').onclick = () => { me = $('nm').value.trim(); if (!me) return; try { localStorage.setItem('snaOfficerName', me); } catch (e) {} draw(); }; return;
+      }
+      const e = d.events.find(x => x.id === pick);
+      const chips = '<div class="chips">' + d.events.map(x => '<button type="button" class="chip' + (x.id === pick ? ' on' : '') + '" data-ev="' + x.id + '">' + esc(day(x.date)) + ' · ' + esc(x.name) + '</button>').join('') + '</div>';
+      if (!e) { $('view').innerHTML = '<div class="card"><h2>No events</h2><p class="muted">No SNA events in the next 60 days.</p></div>'; return; }
+      const ci = id => e.checkins.find(c => c.id === id), open = e.window === 'open' && e.date === d.today;
+      const btn = (id, name) => { const c = ci(id); return !c ? (open ? '<button type="button" class="b" data-in="' + id + '">Check in</button>' : '') : !c.out ? '<span class="ok">In ' + clock(c.in) + '</span>' + (open || e.date === d.today ? ' <button type="button" class="b gold" data-out="' + id + '">Check out</button>' : '') : '<span class="ok">✓ ' + clock(c.in) + '–' + clock(c.out) + ' · ' + Number(c.hours) + ' hr</span>'; };
+      const signed = new Set(e.shifts.flatMap(s => s.people.map(p => p.id))), walkins = e.checkins.filter(c => !signed.has(c.id));
+      $('view').innerHTML = chips + msg + '<div class="card"><h2>' + esc(e.name) + '</h2><p class="muted" style="margin:0">' + esc(day(e.date)) + (e.start ? ' · ' + clock(e.start) + (e.end ? '–' + clock(e.end) : '') : '') + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + (open ? '<b style="color:var(--green)">check-in open</b>' : e.window === 'later' ? 'check-in opens 15 min before' : e.window === 'closed' ? 'check-in turned off' : 'check-in closed') + '</p>' +
+        e.shifts.map(s => '<h3>' + clock(s.start) + '–' + clock(s.end) + ' <span class="muted">' + s.people.length + ' of ' + s.slots + '</span></h3>' + (s.people.length ? s.people.map(p => '<div class="row"><span>' + esc(p.name) + '</span><span>' + btn(p.id, p.name) + '</span></div>').join('') : '<p class="muted" style="margin:0">No one signed up.</p>') + (s.waitlist.length ? '<p class="muted" style="margin:4px 0 0">Waitlist: ' + s.waitlist.map(esc).join(', ') + '</p>' : '')).join('') +
+        (walkins.length || !e.shifts.length ? '<h3>' + (e.shifts.length ? 'Walk-ins' : 'Checked in') + '</h3>' + (walkins.length ? walkins.map(c => '<div class="row"><span>' + esc(c.name) + '</span><span>' + btn(c.id, c.name) + '</span></div>').join('') : '<p class="muted" style="margin:0">No one yet.</p>') : '') +
+        (open ? '<h3>Check in someone else</h3><select id="walk"><option value="">Pick a student…</option>' + d.students.filter(st => !ci(st.id)).map(st => '<option value="' + st.id + '">' + esc(st.name) + ' (L' + st.lvl + ')</option>').join('') + '</select><button type="button" class="b" id="walkGo" style="margin-top:8px;width:100%;padding:12px">Check in</button>' : '') +
+        '</div><p class="muted">Signed in as ' + esc(me) + ' · <a href="#" id="notMe">change</a></p>';
+      document.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { pick = b.dataset.ev; msg = ''; draw(); });
+      const act = async (id, a) => { document.querySelectorAll('button').forEach(b => b.disabled = true); try { const r = await rpc('dues_officer_checkin', { p_otoken: ot, p_event: e.id, p_member: id, p_action: a, p_officer: me }); msg = '<div class="msg ' + (r.ok ? 'ok' : 'bad') + '">' + esc(r.msg) + '</div>'; } catch (x) { msg = '<div class="msg bad">Something went wrong. Try again.</div>'; } load(); };
+      document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => act(b.dataset.in, 'in'));
+      document.querySelectorAll('[data-out]').forEach(b => b.onclick = () => act(b.dataset.out, 'out'));
+      if ($('walkGo')) $('walkGo').onclick = () => { if ($('walk').value) act($('walk').value, 'in'); };
+      $('notMe').onclick = ev => { ev.preventDefault(); me = ''; try { localStorage.removeItem('snaOfficerName'); } catch (x) {} draw(); };
+    }
+    load(); setInterval(() => { if (d && me && document.visibilityState === 'visible') load(); }, 60000);
+  })();
+  </script>
+</body>
+</html>
