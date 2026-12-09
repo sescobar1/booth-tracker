@@ -44,9 +44,9 @@
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     const ft = new URLSearchParams(location.search).get('f') || '';
     const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
-    const KIND = { officer: 'Officer / committee chair', recognition: 'Worked Recognition Ceremony', activity: 'SNA activity', outside: 'Volunteering outside SNA', blood: 'Blood / plasma donation', items: 'Item donation' };
-    const RATE = { officer: '1 point', recognition: '0.2 pt/hr', activity: '0.1 pt/hr', outside: '0.1 pt/hr, max 0.3', blood: '0.5 pt each', items: '0.1 pt per $10, max 1' };
-    const detail = x => x.kind === 'items' ? '$' + Number(x.amount) : x.kind === 'blood' ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : Number(x.hours) + ' hours';
+    const KIND = { officer: 'Officer / committee chair', recognition: 'Worked Recognition Ceremony', activity: 'SNA activity', outside: 'Volunteering outside SNA', blood: 'Blood donation', plasma: 'Plasma donation', items: 'Item donation' };
+    const RATE = { officer: '1 point', recognition: '0.2 pt/hr', activity: '0.1 pt/hr', outside: '0.1 pt/hr, max 0.3', blood: '0.5 pt each', plasma: '0.5 pt each', items: '0.1 pt per $10, max 1' };
+    const detail = x => x.kind === 'items' ? '$' + Number(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : Number(x.hours) + ' hours';
     const day = d => d ? new Date(d + (d.length === 10 ? 'T12:00' : '')).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     if (!/^[0-9a-f]{32}$/.test(ft)) { $('view').innerHTML = '<div class="card">This link isn\'t complete. Ask Dr. Escobar for it again.</div>'; return; }
     let d;
@@ -56,7 +56,8 @@
     }).catch(() => { $('view').innerHTML = '<div class="card">Couldn\'t load right now. Please try again in a minute.</div>'; });
     const card = (x, open) => '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(x.student) + '</b><span class="muted">Level ' + esc(x.lvl) + '</span></div>' +
       '<div>' + esc(KIND[x.kind]) + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · <b>' + esc(detail(x)) + '</b>' : '') + ' <span class="muted">(' + RATE[x.kind] + ')</span></div>' +
-      '<div class="muted">' + [day(x.date), x.proof ? 'Proof: ' + x.proof : 'No proof listed'].filter(Boolean).map(esc).join(' · ') + '</div>' +
+      '<div class="muted">' + [day(x.date), x.proof ? x.proof : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
+      ((x.files || []).length ? '<button type="button" class="btn small" style="margin-top:6px" data-files="' + x.id + '">📎 View ' + x.files.length + ' file' + (x.files.length > 1 ? 's' : '') + '</button><div data-fl="' + x.id + '"></div>' : '<div class="muted">No files attached</div>') +
       (!x.on_list ? '<div class="warn">Name not found on the SNA list — Dr. Escobar will check it.</div>' : !x.dues_paid ? '<div class="warn">SNA dues not marked paid for ' + esc(x.term) + '.</div>' : '') +
       (open ? '<div class="row"><button type="button" class="btn" data-ok="' + x.id + '">✓ Approve</button><button type="button" class="btn no" data-no="' + x.id + '">✗ Not approved</button></div>'
         : '<div class="row" style="align-items:center"><span class="tag ' + x.status + '">' + (x.status === 'approved' ? 'APPROVED' : 'NOT APPROVED') + '</span>' + (x.note ? '<span class="muted">“' + esc(x.note) + '”</span>' : '') + '<span style="flex:1"></span><button type="button" class="btn small" data-undo="' + x.id + '">Undo</button></div>') + '<div data-m="' + x.id + '"></div></div>';
@@ -76,6 +77,14 @@
       document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => act(b.dataset.ok, 'approved'));
       document.querySelectorAll('[data-no]').forEach(b => b.onclick = () => act(b.dataset.no, 'denied'));
       document.querySelectorAll('[data-undo]').forEach(b => b.onclick = () => act(b.dataset.undo, 'pending'));
+      document.querySelectorAll('[data-files]').forEach(b => b.onclick = async () => {
+        const id = b.dataset.files, box = document.querySelector('[data-fl="' + id + '"]'); b.disabled = true; box.innerHTML = '<span class="muted">Opening…</span>';
+        try {
+          const r = await fetch(CFG.url + '/functions/v1/sna-proof', { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'view', ftoken: ft, id }) }).then(x => x.json());
+          box.innerHTML = (r.urls || []).map((u, i) => /\.(jpe?g|png|gif|webp)\?/i.test(u) ? '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" alt="Proof ' + (i + 1) + '" style="max-width:100%;border-radius:10px;margin-top:8px;border:1px solid var(--line)"></a>' : '<p style="margin:8px 0 0"><a href="' + esc(u) + '" target="_blank" rel="noopener" style="color:var(--green);font-weight:700">📄 Open file ' + (i + 1) + '</a></p>').join('') || '<span class="muted">Couldn\'t open the files.</span>';
+        } catch (e) { box.innerHTML = '<span class="muted">Couldn\'t open the files. Try again.</span>'; }
+        b.disabled = false;
+      });
     }
     load();
   })();
