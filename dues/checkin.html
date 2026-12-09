@@ -61,7 +61,8 @@
     function draw() {
       const ev = '<div class="card"><h2>📍 ' + esc(d.name) + '</h2><p class="muted" style="margin:0">' + esc(new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })) + ' · ' + Number(d.rate) + ' point per hour</p></div>';
       const points = d.stoken ? 'points.html?t=' + d.stoken : '#';
-      if (!who || !who.email || !d.student) {
+      if (!who || !who.email || !who.phone || !d.student) {
+        if (!who || !who.phone) { $('view').innerHTML = ev + '<div class="card"><b>Sign in first</b><p style="margin:6px 0 0">Sign in on My SNA points with your name, ATU email, level and cell phone. Then come back and scan this code again.</p><a class="btn" style="text-align:center;text-decoration:none" href="' + esc(points) + '">Sign in on My SNA points</a></div>'; return; }
         $('view').innerHTML = ev + '<div class="card"><b>Sign in with your ATU email</b>' +
           (who && who.email && !d.student ? '<div class="msg bad">We couldn\'t find ' + esc(who.email) + ' on the SNA list. <a href="' + esc(points) + '">Sign in on My SNA points</a> first (it links your name), then scan again.</div>' : '') +
           '<label>ATU email<input id="em" type="email" inputmode="email" autocomplete="email" placeholder="you@atu.edu"></label><button type="button" class="btn" id="go">Continue</button>' +
@@ -70,16 +71,30 @@
         return;
       }
       const me = d.me, closedMsg = !d.open ? 'Check-in for this event is closed.' : !d.today ? 'Check-in is only open on the day of the event.' : '';
-      const st = !me ? 'Not checked in yet.' : !me.time_out ? '✅ Checked in at <b>' + clock(me.time_in) + '</b>. Scan again when you leave.' : '✅ Checked in ' + clock(me.time_in) + ' · out ' + clock(me.time_out) + ' = <b>' + Number(me.hours) + ' hours</b> (' + Math.round(me.hours * d.rate * 100) / 100 + ' points added)';
+      const st = !me ? 'Not checked in yet.' : !me.time_out ? '✅ Checked in at <b>' + clock(me.time_in) + '</b>. Scan again when you leave.'
+        : me.status === 'pending' && me.fixed ? '⏳ Your times (' + clock(me.time_in) + '–' + clock(me.time_out) + ', ' + Number(me.hours) + ' hours) are waiting for Dr. Escobar to OK.'
+        : me.status === 'denied' ? '❌ Your times weren\'t approved' + (me.note ? ': “' + esc(me.note) + '”' : '') + '. You can fix them below.'
+        : '✅ Checked in ' + clock(me.time_in) + ' · out ' + clock(me.time_out) + ' = <b>' + Number(me.hours) + ' hours</b> (' + Math.round(me.hours * d.rate * 100) / 100 + ' points added)';
+      const fixLabel = !me ? '✏️ I forgot to check in — enter my times' : !me.time_out ? '✏️ I forgot to check out — enter my times' : '✏️ My times are wrong — fix them';
+      const fixBox = d.past ? '<button type="button" class="link" id="fixShow" style="margin-top:12px;font-size:.95rem">' + fixLabel + '</button><div id="fixBox" hidden><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label>Time you arrived<input id="fIn" type="time" value="' + esc(me && me.time_in || '') + '"></label><label>Time you left<input id="fOut" type="time" value="' + esc(me && me.time_out || '') + '"></label></div><p class="muted" style="margin:6px 0 0">Times you type go to Dr. Escobar to OK before the points count.</p><button type="button" class="btn" id="fSend">Send my times</button></div>' : '';
       $('view').innerHTML = ev + '<div class="card"><b style="font-size:1.1rem">' + esc(d.student.name) + '</b> <span class="muted">· Level ' + esc(d.student.lvl) + '</span>' +
         '<p class="status">' + st + '</p>' + msg +
         (closedMsg ? '<div class="msg bad">' + closedMsg + '</div>' :
           (!me ? '<button type="button" class="btn" id="in">I\'m here — check in</button>' : !me.time_out ? '<button type="button" class="btn gold" id="out">I\'m leaving — check out</button>' : '')) +
+        fixBox +
         (d.student.paid ? '' : '<div class="msg bad" style="font-size:.95rem">💵 Remember, you have to pay your SNA dues to receive SNA points.</div>') +
         '<p class="muted" style="margin-top:14px"><a href="' + esc(points) + '">See my SNA points</a> · <button type="button" class="link" id="so">Not you? Sign out</button></p></div>';
       const act = async a => { document.querySelectorAll('.btn').forEach(b => b.disabled = true); try { const r = await rpc('dues_checkin', { p_etoken: et, p_email: who.email, p_action: a }); msg = '<div class="msg ' + (r.ok ? 'ok' : 'bad') + '">' + esc(r.msg) + '</div>'; } catch (e) { msg = '<div class="msg bad">Something went wrong. Please try again.</div>'; } load(); };
       if ($('in')) $('in').onclick = () => act('in');
       if ($('out')) $('out').onclick = () => act('out');
+      if ($('fixShow')) $('fixShow').onclick = () => { $('fixBox').hidden = false; $('fixShow').hidden = true; };
+      if ($('fSend')) $('fSend').onclick = async () => {
+        const a = $('fIn').value, b = $('fOut').value;
+        if (!a || !b) { msg = '<div class="msg bad">Enter both times.</div>'; return draw(); }
+        $('fSend').disabled = true;
+        try { const r = await rpc('dues_checkin_fix', { p_etoken: et, p_email: who.email, p_in: a, p_out: b }); msg = '<div class="msg ' + (r.ok ? 'ok' : 'bad') + '">' + esc(r.msg) + '</div>'; } catch (e) { msg = '<div class="msg bad">Something went wrong. Please try again.</div>'; }
+        load();
+      };
       $('so').onclick = () => { store.clear(); who = null; msg = ''; draw(); };
     }
     load();
