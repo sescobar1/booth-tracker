@@ -42,14 +42,16 @@
   (function () {
     const CFG = window.DUES_CONFIG.sync, $ = id => document.getElementById(id);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-    const ft = new URLSearchParams(location.search).get('f') || '';
+    // Remember this faculty member's private link on this device, so the plain approval link in emails opens their page.
+    let ft = new URLSearchParams(location.search).get('f') || '';
+    try { if (/^[0-9a-f]{32}$/.test(ft)) localStorage.setItem('snaFacToken', ft); else ft = localStorage.getItem('snaFacToken') || ''; } catch (e) {}
     const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
     const KIND = { officer: 'Officer / committee chair', recognition: 'Worked Recognition Ceremony', activity: 'SNA activity', outside: 'Volunteering outside SNA', blood: 'Blood donation', plasma: 'Plasma donation', items: 'Item donation' };
     const RATE = { officer: '1 point', recognition: '0.2 pt/hr', activity: 'set per activity', outside: '0.1 pt/hr, max 0.3', blood: '0.5 pt each', plasma: '0.5 pt each', items: '0.1 pt per $10, max 1' };
     const detail = x => x.kind === 'items' ? '$' + Number(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : (x.time_in ? clock(x.time_in) + '–' + clock(x.time_out) + ' = ' : '') + Number(x.hours) + ' hours' + (x.kind === 'activity' ? ' × ' + Number(x.rate || 0.1) + ' pt/hr' : '');
     const clock = t => { const [h, m] = String(t).split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
     const day = d => d ? new Date(d + (d.length === 10 ? 'T12:00' : '')).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-    if (!/^[0-9a-f]{32}$/.test(ft)) { $('view').innerHTML = '<div class="card">This link isn\'t complete. Ask Dr. Escobar for it again.</div>'; return; }
+    if (!/^[0-9a-f]{32}$/.test(ft)) { $('view').innerHTML = '<div class="card"><b>Open your personal approval link first.</b><p class="muted">Dr. Escobar sent each faculty member a private SNA approval link. Open it once on this device, and after that this page (and the links in SNA emails) will open your list. Need it again? Email <a href="mailto:sescobar@atu.edu?subject=SNA%20approval%20link">sescobar@atu.edu</a>.</p></div>'; return; }
     let d;
     const load = () => rpc('dues_points_review', { p_ftoken: ft }).then(x => {
       if (!x) { $('view').innerHTML = '<div class="card">This link no longer works. Ask Dr. Escobar (sescobar@atu.edu) for a new one.</div>'; return; }

@@ -91,6 +91,9 @@
     const H = { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key };
     const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
     const notify = () => { try { fetch(CFG.url + '/functions/v1/sna-points-notify', { method: 'POST', keepalive: true, headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {}); } catch (e) {} };
+    // Emails go from this phone through FormSubmit (it doesn't answer requests from our server).
+    const SITE = 'https://sescobar1.github.io/booth-tracker/dues/';
+    const mail = (to, subject, fields) => { try { if (!/@/.test(to || '')) return; fetch('https://formsubmit.co/ajax/' + encodeURIComponent(to), { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ _subject: subject, _template: 'box', _captcha: 'false', ...fields }) }).catch(() => {}); } catch (e) {} };
     const note = (ok, text) => '<div class="msg ' + (ok ? 'ok' : 'bad') + '">' + text + '</div>';
     const MAIL = '<a href="mailto:sescobar@atu.edu?subject=SNA%20points">sescobar@atu.edu</a>';
     const DUES_REMINDER = '💵 Remember, you have to pay your SNA dues to receive SNA points.';
@@ -290,7 +293,7 @@
         try {
           const paths = await upload(files, $('dOut'));
           const r = await rpc('dues_receipt_submit', { p_token: token, p_email: who.email, p_first: who.first || '', p_last: who.last || '', p_lvl: who.lvl == null ? null : who.lvl, p_method: method, p_files: paths, p_note: $('dNote').value.trim(), p_phone: who.phone || '' });
-          if (r.ok) { notify(); await load(); scrollTo(0, 0); return; }
+          if (r.ok) { notify(); mail('sescobar@atu.edu', '💵 SNA dues receipt: ' + me.name, { 'Student': me.name + ' (Level ' + me.lvl + ')', 'ATU email': who.email, 'Cell phone': who.phone || '—', 'Receipt': method + ' · ' + paths.length + ' file(s)', 'Note': $('dNote').value.trim() || '—', 'Check it in the SNA app': SITE + '#points' }); await load(); scrollTo(0, 0); return; }
           $('dOut').innerHTML = note(false, esc(r.msg));
         } catch (e) { $('dOut').innerHTML = note(false, esc(e.message || 'Something went wrong. Please try again.')); }
         $('dSend').disabled = false;
@@ -350,7 +353,10 @@
         if (k.unit === 'hours') { item.hours = n; item.time_in = $('tin').value; item.time_out = $('tout').value; } else if (k.unit === 'amount') item.amount = n; else if (k.unit === 'qty') item.qty = Math.round(n);
         const r = await rpc('dues_points_submit', { p_token: token, p_first: who.first || '', p_last: who.last || '', p_lvl: who.lvl == null ? null : who.lvl, p_email: who.email, p_approver: $('fac').value, p_items: [item] });
         if (r.ok) {
-          notify(); kind = '';
+          notify();
+          const fac = (me.faculty || []).find(a => a.id === $('fac').value);
+          if (fac) mail(fac.email, 'SNA points to approve: ' + me.name, { 'Hello': fac.name, 'Student': me.name + (me.lvl >= 0 ? ' (Level ' + me.lvl + ')' : ''), 'Sent for approval': KINDS[kind].label + (what ? ' – ' + what : '') + (item.hours ? ', ' + item.hours + ' hr' + (item.time_in ? ' (' + clock(item.time_in) + '–' + clock(item.time_out) + ')' : '') : '') + (item.amount ? ', ' + money(item.amount) : '') + (item.qty ? ', ' + item.qty + ' donation(s)' : '') + (paths.length ? ' · ' + paths.length + ' file(s) attached' : ''), 'Approve it here': SITE + 'approve.html', 'Tip': 'Your approval page opens on any device where you have opened your personal SNA approval link from Dr. Escobar.' });
+          kind = '';
           lastMsg = note(true, '✓ ' + esc(r.msg)) + (r.paid ? '' : note(false, DUES_REMINDER));
           await load(); lastMsg = '';
           if ($('out')) $('out').scrollIntoView({ block: 'center' });
@@ -365,7 +371,7 @@
       if (!$('agree') || !$('agree').checked) { $('finMsg').innerHTML = note(false, 'Read the SNA Points Policy and check the box to agree first.'); return; }
       if (!confirm('Send ' + pts(c.total) + ' to Dr. Escobar for final approval?' + (w ? '\n\n' + w + ' item' + (w > 1 ? 's are' : ' is') + ' still waiting for faculty approval and won\'t count.' : '') + (me.paid ? '' : '\n\nYour dues aren\'t marked paid yet. You have to pay your dues to receive SNA points.') + '\n\nYou can\'t add more after this.')) return;
       $('fin').disabled = true;
-      try { const r = await rpc('dues_points_finalize', { p_token: token, p_email: who.email, p_agree: true }); if (r.ok) { notify(); await load(); } if ($('finMsg')) $('finMsg').innerHTML = note(r.ok, esc(r.msg)); }
+      try { const r = await rpc('dues_points_finalize', { p_token: token, p_email: who.email, p_agree: true }); if (r.ok) { notify(); mail('sescobar@atu.edu', '🎓 SNA points finalized: ' + me.name, { 'Student': me.name + ' (Level ' + me.lvl + ')', 'ATU email': who.email, 'Points': String(c.total), 'Policy': 'Agreed to the SNA Points Policy', 'Approve it in the SNA app': SITE + '#points' }); await load(); } if ($('finMsg')) $('finMsg').innerHTML = note(r.ok, esc(r.msg)); }
       catch (e) { $('finMsg').innerHTML = note(false, 'Something went wrong. Please try again.'); $('fin').disabled = false; }
     }
 
