@@ -847,6 +847,54 @@
       document.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => { const g = G(b.dataset.mt); copy(g.subj + '\n\n' + g.body, 'Message copied ✓'); });
     }
 
+    // ---- Faculty approvals: every faculty member's waiting list; approve many at once or one at a time ----
+    let facFilter = 'all', facShowDone = false;
+    function facultyApprovals() {
+      const T = cur(), all = pLog.filter(l => l.term_key === T && l.approver_id && l.source !== 'sheet' && l.source !== 'checkin');
+      const waitAll = all.filter(l => l.status === 'pending');
+      const aps = approvers.filter(a => a.active || waitAll.some(l => l.approver_id === a.id));
+      const shownAps = facFilter === 'all' ? aps : aps.filter(a => a.id === facFilter);
+      const paid = id => { const m = members.find(x => x.id === id); return m && m.paid_through >= T; };
+      const row = (l, open) => '<div class="pay" style="align-items:flex-start">' + (open ? '<input type="checkbox" class="fSel" value="' + l.id + '" style="width:22px;height:22px;flex:none;margin:2px 8px 0 0;accent-color:var(--green)" aria-label="Select">' : '') +
+        '<span style="flex:1"><b>' + esc(l.name) + '</b> <small class="helper">L' + esc(l.lvl) + (l.member_id ? (paid(l.member_id) ? '' : ' · <span style="color:var(--red)">dues not paid</span>') : ' · <span style="color:var(--red)">not on list</span>') + '</small><br>' +
+        esc(PK[l.kind]) + (l.what ? ' · ' + esc(l.what) : '') + (pDetail(l) ? ' · ' + esc(pDetail(l)) : '') + ((l.files || []).length ? ' <button type="button" class="btn ghost small" data-pf="' + l.id + '">📎 ' + l.files.length + '</button>' : '') +
+        '<br><small class="helper" style="margin:0">' + [l.on_date ? fmtDate(l.on_date) : '', l.proof, 'sent ' + fmtDate(String(l.created_at || '').slice(0, 10)), !open ? (l.status === 'approved' ? '✓ ' : '✗ ') + (l.decided_by || '') + (l.note ? ' “' + l.note + '”' : '') : ''].filter(Boolean).map(esc).join(' · ') + '</small></span>' +
+        (open ? '<span style="white-space:nowrap;margin-left:6px"><button type="button" class="btn small" data-f1ok="' + l.id + '" aria-label="Approve">✓</button> <button type="button" class="btn ghost small" data-f1no="' + l.id + '" aria-label="Not approved">✗</button></span>'
+          : '<button type="button" class="btn ghost small" data-f1undo="' + l.id + '">Undo</button>') + '</div>';
+      open('<h2>👩‍🏫 Faculty approvals · ' + termName(T) + '</h2><p class="helper">Everything students sent to faculty. Approve for any faculty member — check several and approve them together, or use ✓ / ✗ on one.</p>' +
+        '<div class="tabs" style="flex-wrap:wrap">' + [['all', 'All faculty', waitAll.length]].concat(aps.map(a => [a.id, a.name, waitAll.filter(l => l.approver_id === a.id).length])).map(([k, l, n]) => '<button type="button" class="chip' + (facFilter === k ? ' on' : '') + '" data-ff="' + k + '">' + esc(l) + ' (' + n + ')</button>').join('') + '</div>' +
+        '<div class="actions" style="position:sticky;top:0;background:var(--card);z-index:2;padding:6px 0"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="fAll" style="width:20px;height:20px"> Select all</label><button type="button" class="btn small" id="fOk" disabled>✓ Approve selected</button><button type="button" class="btn ghost small" id="fNo" disabled>✗ Not approve selected</button></div>' +
+        shownAps.map(a => { const w = waitAll.filter(l => l.approver_id === a.id), d = all.filter(l => l.approver_id === a.id && l.status !== 'pending').sort((x, y) => String(y.decided_at).localeCompare(String(x.decided_at)));
+          if (!w.length && !(facShowDone && d.length) && facFilter === 'all') return '';
+          return '<h3 style="margin:14px 0 4px">' + esc(a.name) + ' · ' + w.length + ' waiting' + (a.active ? '' : ' <small class="helper">(removed)</small>') + '</h3>' +
+            (w.length ? w.map(l => row(l, true)).join('') : '<p class="helper">Nothing waiting ✓</p>') +
+            (facShowDone && d.length ? '<details open><summary class="helper">Done (' + d.length + ')</summary>' + d.slice(0, 40).map(l => row(l, false)).join('') + '</details>' : ''); }).join('') +
+        (waitAll.length || facShowDone ? '' : '<p class="helper" style="margin-top:12px">Nothing is waiting for any faculty member ✓</p>') +
+        '<div class="actions"><button type="button" class="btn ghost small" id="fDone">' + (facShowDone ? 'Hide done' : 'Show done') + '</button><button type="button" class="btn ghost" id="fX">Back</button></div>');
+      const sel = () => [...document.querySelectorAll('.fSel:checked')].map(c => c.value);
+      const upd = () => { const n = sel().length; $('fOk').disabled = $('fNo').disabled = !n; $('fOk').textContent = '✓ Approve selected' + (n ? ' (' + n + ')' : ''); $('fNo').textContent = '✗ Not approve' + (n ? ' (' + n + ')' : ' selected'); };
+      document.querySelectorAll('.fSel').forEach(c => c.onchange = upd);
+      $('fAll').onchange = () => { document.querySelectorAll('.fSel').forEach(c => { c.checked = $('fAll').checked; }); upd(); };
+      const decide = async (ids, status) => {
+        let note = '';
+        if (status === 'denied') { note = prompt('Reason (the student sees it). Optional:', ''); if (note === null) return; }
+        if (ids.length > 1 && status === 'approved' && !confirm('Approve ' + ids.length + ' items?')) return;
+        document.querySelectorAll('#sheet button, #sheet input').forEach(b => b.disabled = true);
+        const r = await sb.rpc('dues_points_owner_decide_many', { p_ids: ids, p_status: status, p_note: note });
+        if (r.error || !r.data.ok) toast('Could not save' + (r.error ? ': ' + r.error.message : '')); else toast(status === 'approved' ? '✓ Approved ' + r.data.n : status === 'denied' ? 'Marked not approved: ' + r.data.n : 'Undone');
+        await loadPts(); facultyApprovals();
+      };
+      $('fOk').onclick = () => decide(sel(), 'approved');
+      $('fNo').onclick = () => decide(sel(), 'denied');
+      document.querySelectorAll('[data-f1ok]').forEach(b => b.onclick = () => decide([b.dataset.f1ok], 'approved'));
+      document.querySelectorAll('[data-f1no]').forEach(b => b.onclick = () => decide([b.dataset.f1no], 'denied'));
+      document.querySelectorAll('[data-f1undo]').forEach(b => b.onclick = () => decide([b.dataset.f1undo], 'pending'));
+      document.querySelectorAll('[data-pf]').forEach(b => b.onclick = e => { e.stopPropagation(); openFiles((pLog.find(l => l.id === b.dataset.pf) || {}).files || []); });
+      document.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { facFilter = b.dataset.ff; facultyApprovals(); });
+      $('fDone').onclick = () => { facShowDone = !facShowDone; facultyApprovals(); };
+      $('fX').onclick = () => pointsPanel();
+    }
+
     const apName = id => (approvers.find(a => a.id === id) || {}).name || '—';
     function pointsPanel() {
       const T = cur(), log = pLog.filter(l => l.term_key === T), fins = pFinal.filter(f => f.term_key === T);
@@ -873,7 +921,7 @@
             its.map(l => itemLine(l)).join('') +
             '<div class="actions"><button type="button" class="btn small" data-fok="' + f.id + '">✓ Approve ' + t + ' points</button><button type="button" class="btn ghost small" data-fno="' + f.id + '">↩ Send back</button></div></div>'; }).join('') : '<p class="helper">None right now.</p>') +
         (noMatch.length ? '<h3 style="margin:14px 0 4px">⚠️ Names not on the SNA list (' + noMatch.length + ')</h3><p class="helper">Pick who it is so their points count.</p>' + noMatch.map(l => '<div class="pay"><span><b>' + esc(l.name) + '</b> L' + esc(l.lvl) + ' · ' + esc(l.email) + '<br><small class="helper" style="margin:0">' + esc(PK[l.kind]) + (l.what ? ' · ' + esc(l.what) : '') + '</small></span><select data-link="' + l.id + '" style="max-width:48%"><option value="">Pick student…</option>' + members.filter(m => m.active).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')</option>').join('') + '</select></div>').join('') : '') +
-        '<details style="margin-top:14px"><summary><b>At faculty (' + atFac.length + ')</b></summary><p class="helper">You can approve these yourself too.</p>' + (atFac.length ? atFac.map(l => '<div style="margin-top:6px"><small class="helper" style="margin:0"><b>' + esc(l.name) + '</b> L' + esc(l.lvl) + '</small>' + itemLine(l, '<span style="white-space:nowrap"><button type="button" class="btn ghost small" data-iok="' + l.id + '" aria-label="Approve">✓</button> <button type="button" class="btn ghost small" data-ino="' + l.id + '" aria-label="Not approved">✗</button></span>') + '</div>').join('') : '<p class="helper">Nothing waiting.</p>') + '</details>' +
+        '<div class="card" style="margin:12px 0;display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>👩‍🏫 Faculty approvals</b><br><small class="helper" style="margin:0">' + atFac.length + ' waiting across all faculty</small></div><button type="button" class="btn small" id="pFac">Open</button></div>' +
         '<details style="margin-top:10px"><summary><b>Done this semester (' + finDone.length + ')</b></summary>' + (finDone.length ? finDone.map(f => '<div class="pay"><span>' + esc(f.name) + ' L' + esc(f.lvl) + '<br><small class="helper" style="margin:0">' + (f.status === 'approved' ? '✓ approved' : '↩ sent back' + (f.note ? ': “' + esc(f.note) + '”' : '')) + '</small></span><span><b>' + f.total + '</b> <button type="button" class="btn ghost small" data-fundo="' + f.id + '">Undo</button></span></div>').join('') : '<p class="helper">None yet.</p>') + '</details>' +
         '<details style="margin-top:10px"><summary><b>Faculty who approve (' + approvers.filter(a => a.active).length + ')</b></summary><p class="helper">Students pick one of these. Each gets an email with their own private approval link when a student sends them something.</p>' +
           approvers.filter(a => a.active).map(a => '<div class="pay"><span><b>' + esc(a.name) + '</b><br><small class="helper" style="margin:0">' + esc(a.email) + '</small></span><span style="white-space:nowrap"><button type="button" class="btn ghost small" data-acopy="' + a.id + '">Copy link</button> <button type="button" class="btn ghost small" data-aoff="' + a.id + '" aria-label="Remove">✕</button></span></div>').join('') +
@@ -889,6 +937,7 @@
       $('actMore').onclick = () => { const d = document.querySelector('.actRow').cloneNode(true); d.querySelector('.aN').value = ''; d.querySelector('.aR').value = '0.1'; d.querySelector('.aX').onclick = () => d.remove(); $('actRows').appendChild(d); d.querySelector('.aN').focus(); };
       $('pSheet').onclick = () => sheetUpload();
       $('pEvents').onclick = () => eventsPanel();
+      $('pFac').onclick = () => facultyApprovals();
       $('pReport').onclick = () => levelReport();
       $('pMail').onclick = () => emailReminders();
       $('pSet').onclick = () => ptsSettings();

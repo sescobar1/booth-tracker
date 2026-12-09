@@ -55,7 +55,7 @@
       if (!x) { $('view').innerHTML = '<div class="card">This link no longer works. Ask Dr. Escobar (sescobar@atu.edu) for a new one.</div>'; return; }
       d = x; draw();
     }).catch(() => { $('view').innerHTML = '<div class="card">Couldn\'t load right now. Please try again in a minute.</div>'; });
-    const card = (x, open) => '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(x.student) + '</b><span class="muted">Level ' + esc(x.lvl) + '</span></div>' +
+    const card = (x, open) => '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + (open ? '<input type="checkbox" class="sel" value="' + x.id + '" aria-label="Select" style="width:22px;height:22px;vertical-align:-5px;margin-right:8px;accent-color:var(--green)">' : '') + esc(x.student) + '</b><span class="muted">Level ' + esc(x.lvl) + '</span></div>' +
       '<div>' + esc(KIND[x.kind]) + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · <b>' + esc(detail(x)) + '</b>' : '') + ' <span class="muted">(' + RATE[x.kind] + ')</span></div>' +
       '<div class="muted">' + [day(x.date), x.proof ? x.proof : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
       ((x.files || []).length ? '<button type="button" class="btn small" style="margin-top:6px" data-files="' + x.id + '">📎 View ' + x.files.length + ' file' + (x.files.length > 1 ? 's' : '') + '</button><div data-fl="' + x.id + '"></div>' : '<div class="muted">No files attached</div>') +
@@ -66,7 +66,9 @@
       const wait = d.items.filter(x => x.status === 'pending'), done = d.items.filter(x => x.status !== 'pending').reverse();
       $('sub').textContent = 'Approve SNA points · ' + d.term;
       $('view').innerHTML = '<div class="note">Hi ' + esc(d.name) + '! Students sent you these SNA activities and donations. Approving one is the same as signing their points form. This page is just for you — please don\'t share the link.</div>' +
-        '<h2>Waiting for you (' + wait.length + ')</h2>' + (wait.length ? wait.map(x => card(x, true)).join('') : '<div class="card muted">All caught up ✓</div>') +
+        '<h2>Waiting for you (' + wait.length + ')</h2>' +
+        (wait.length > 1 ? '<div class="card" style="position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="all" style="width:22px;height:22px;accent-color:var(--green)"> Select all</label><span style="flex:1"></span><button type="button" class="btn" id="bOk" style="flex:0 0 auto;padding:10px 14px" disabled>✓ Approve selected</button><button type="button" class="btn no" id="bNo" style="flex:0 0 auto;padding:10px 14px" disabled>✗ Not approved</button></div>' : '') +
+        (wait.length ? wait.map(x => card(x, true)).join('') : '<div class="card muted">All caught up ✓</div>') +
         (done.length ? '<h2>Done in the last 30 days</h2>' + done.map(x => card(x, false)).join('') : '');
       const act = async (id, status, msg) => {
         let reason = '';
@@ -75,6 +77,20 @@
         try { const r = await rpc('dues_points_decide', { p_ftoken: ft, p_id: id, p_status: status, p_note: reason }); if (!r.ok) alert(r.msg); } catch (e) { alert('Something went wrong. Please try again.'); }
         load();
       };
+      const sel = () => [...document.querySelectorAll('.sel:checked')].map(c => c.value);
+      const upd = () => { if (!$('bOk')) return; const n = sel().length; $('bOk').disabled = $('bNo').disabled = !n; $('bOk').textContent = '✓ Approve selected' + (n ? ' (' + n + ')' : ''); };
+      document.querySelectorAll('.sel').forEach(c => c.onchange = upd);
+      if ($('all')) $('all').onchange = () => { document.querySelectorAll('.sel').forEach(c => { c.checked = $('all').checked; }); upd(); };
+      const many = async status => {
+        const ids = sel(); if (!ids.length) return;
+        let reason = '';
+        if (status === 'denied') { reason = prompt('Reason (the students will see it). Optional:', ''); if (reason === null) return; }
+        else if (!confirm('Approve ' + ids.length + ' item' + (ids.length > 1 ? 's' : '') + '?')) return;
+        document.querySelectorAll('button, input').forEach(b => b.disabled = true);
+        try { const r = await rpc('dues_points_decide_many', { p_ftoken: ft, p_ids: ids, p_status: status, p_note: reason }); if (!r.ok || r.msg) alert(r.msg || 'Something went wrong.'); } catch (e) { alert('Something went wrong. Please try again.'); }
+        load();
+      };
+      if ($('bOk')) { $('bOk').onclick = () => many('approved'); $('bNo').onclick = () => many('denied'); }
       document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => act(b.dataset.ok, 'approved'));
       document.querySelectorAll('[data-no]').forEach(b => b.onclick = () => act(b.dataset.no, 'denied'));
       document.querySelectorAll('[data-undo]').forEach(b => b.onclick = () => act(b.dataset.undo, 'pending'));
