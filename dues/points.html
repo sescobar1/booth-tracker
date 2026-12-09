@@ -225,7 +225,14 @@
       };
       if (!chatTimer) chatTimer = setInterval(() => { if ($('chat') && document.visibilityState === 'visible' && document.activeElement !== $('chatIn')) loadChat(false); }, 20000);
     }
-    let anns = null;
+    let anns = null, board = null;
+    // Top 5 in the student's level this semester (first name + last initial only)
+    const boardHTML = b => { if (!b || !b.on || b.lvl == null) return '';
+      const medal = r => r === 1 ? '🥇' : r === 2 ? '🥈' : r === 3 ? '🥉' : r + '.';
+      return '<div class="card"><h2>🏆 Level ' + b.lvl + ' top point earners · ' + esc(b.term) + '</h2>' +
+        (b.top.length ? b.top.map(t => '<div class="item"><span>' + medal(t.rk) + ' ' + esc(t.name) + '</span><b>' + t.pts + '</b></div>').join('') : '<p class="muted" style="margin:0">No approved points in Level ' + b.lvl + ' yet. Log an activity and be the first!</p>') +
+        (b.me_rank ? '<p class="muted" style="margin:6px 0 0">You\'re #' + b.me_rank + ' of ' + b.n + ' in Level ' + b.lvl + ' with ' + b.me_pts + ' approved.</p>' : b.top.length ? '<p class="muted" style="margin:6px 0 0">Get your first points approved to join the list.</p>' : '') +
+        '<p class="muted" style="margin:4px 0 0;font-size:.8rem">Counts approved points only. Shows first name and last initial.</p></div>'; };
     const annHTML = (list, h) => { const fmt = t => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); if (!list || !list.length) return '<div class="card" id="ann"' + (h ? '' : ' style="margin-top:0"') + '><b>📣 Announcements</b><p class="muted" style="margin:4px 0 0">No announcements yet.</p></div>';
       return '<div class="card" id="ann" style="border-left:6px solid var(--green)' + (h ? '' : ';margin-top:0') + '"><b style="color:var(--green);font-size:1.05rem">📣 Announcements</b>' + list.map((a, i) => '<div style="' + (i ? 'border-top:1px solid var(--line);' : '') + 'padding:8px 0' + (i ? ';opacity:.85' : '') + '"><span class="muted" style="font-size:.78rem">' + esc(fmt(a.at)) + (i ? '' : ' · newest') + '</span><p style="margin:2px 0 0;white-space:pre-wrap' + (i ? '' : ';font-weight:600') + '">' + esc(a.body) + '</p></div>').join('') + '</div>'; };
     function reminders() {
@@ -339,6 +346,7 @@
           catch (e) { box.querySelector('.fxMsg').innerHTML = note(false, 'Something went wrong. Please try again.'); }
         };
       });
+      if ($('board')) { if (board) $('board').innerHTML = boardHTML(board); if (!draw.bLoaded) { draw.bLoaded = true; rpc('dues_leaderboard', { p_token: token, p_email: who.email }).then(x => { board = x; if ($('board')) $('board').innerHTML = boardHTML(board); }).catch(() => {}); } }
       if ($('dSend')) wireDues();
       if ($('send')) wireAdd();
       function levelsCard() { return me.on_list ? '<div class="card"><h2>🎓 My points by level</h2><p class="muted" style="margin:0">Final, approved points. 5 in all = free graduation cords.</p><div class="lv">' + [0, 1, 2, 3, 4].map(k => '<div class="' + (k === L ? 'now' : '') + '"><small>L' + k + '</small><b>' + (P[k] != null ? Number(P[k]) : '–') + '</b></div>').join('') + '</div></div>' : ''; }
@@ -356,7 +364,7 @@
             : (fin && fin.status === 'denied' ? note(false, 'Dr. Escobar sent your points back' + (fin.note ? ': “' + esc(fin.note) + '”' : '.') + ' Fix it, then finalize again.') : '') +
               (c.total > 0 ? policyBox() : '') + '<button type="button" class="btn gold" id="fin"' + (c.total > 0 ? '' : ' disabled') + '>✅ Finalize my Level ' + L + ' points (' + c.total + ')</button><p class="muted" style="margin:6px 0 0">Tap this when you\'re done for the semester. After you finalize, you can\'t add more.</p>') +
           '<div id="finMsg"></div></div>' +
-        levelsCard() +
+        levelsCard() + '<div id="board"></div>' +
         (locked || me.closed ? '' : addCard()) +
         '<p class="muted">Questions? Email Dr. Escobar at ' + MAIL + '.</p>'; }
     }

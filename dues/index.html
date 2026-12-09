@@ -68,6 +68,8 @@
     nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .66rem; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
     nav#nav button span { font-size: 1.35rem; line-height: 1.2; filter: grayscale(1); opacity: .6; }
     nav#nav button.on { color: var(--navy); }
+    nav#nav button span { position: relative; }
+    nav#nav .nbadge { position: absolute; top: -4px; left: 62%; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #d32f2f; color: #fff; font: 700 .68rem/17px system-ui, sans-serif; font-style: normal; text-align: center; filter: none; opacity: 1; box-shadow: 0 0 0 2px var(--card); }
     nav#nav button.on span { filter: none; opacity: 1; }
     .fab { position: fixed; right: 18px; bottom: calc(80px + env(safe-area-inset-bottom)); width: 58px; height: 58px; border-radius: 50%; border: 0; background: #24536f; color: #fff; font-size: 1.8rem; box-shadow: 0 6px 18px #0003; }
     .quick { border: 1px solid var(--line); background: var(--card); color: var(--green); border-radius: 8px; padding: 4px 8px; font-size: .8rem; font-weight: 700; }
@@ -168,6 +170,7 @@
       if (termOfDate(today()) > cur()) banner = 'It\'s a new semester. When you\'re ready, tap 🔄 Start ' + termName(cur() + 1) + ' to clear the list.';
       if (location.hash === '#points' || location.hash === '#chat') { mode = location.hash.slice(1); history.replaceState(null, '', location.pathname + location.search); }
       loadChatRows().then(() => drawNav());
+      setInterval(() => { if (mode !== 'chat' && document.visibilityState === 'visible') loadChatRows().then(() => drawNav()); }, 60000);
       draw();
       if (!(Number(settings.amount) > 0)) editSettings(true);
     }
@@ -203,7 +206,7 @@
     function modeTabs() { return ''; }
     function drawNav() {
       let nav = $('nav'); if (!nav) { nav = document.createElement('nav'); nav.id = 'nav'; document.body.appendChild(nav); }
-      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points' + (ptsWaiting() ? ' •' + ptsWaiting() : '')], ['chat', '💬', 'Chat' + (chatUnread() ? ' •' + chatUnread() : '')], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"><span>' + ic + '</span>' + l + '</button>').join('');
+      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points', ptsWaiting()], ['chat', '💬', 'Chat', chatUnread()], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l, n]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"' + (n ? ' aria-label="' + l + ', ' + n + ' new"' : '') + '><span>' + ic + (n ? '<i class="nbadge">' + (n > 99 ? '99+' : n) + '</i>' : '') + '</span>' + l + '</button>').join('');
       nav.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; draw(); scrollTo(0, 0); });
       $('fab').hidden = mode !== 'dues';
     }
@@ -585,7 +588,34 @@
     }
     // Students who have signed in to the SNA app (on your list vs. new)
     const joinedCount = () => { const em = new Set(members.filter(m => m.active).map(m => String(m.email || '').toLowerCase())), keys = pJoins.map(x => x.key).filter(k => k !== 'sescobar@atu.edu'), on = keys.filter(k => em.has(k)).length; return { all: keys.length, on, add: keys.length - on, list: members.filter(m => m.active && m.lvl >= 0).length }; };
-    const joinedLine = () => { const c = joinedCount(); return '<div style="display:flex;align-items:center;gap:10px;background:var(--green-soft,#e3f2e9);border-radius:12px;padding:10px 12px;margin:8px 0"><b style="font-size:1.6rem;color:var(--green)">' + c.all + '</b><span>students signed up for the SNA app<br><small class="helper" style="margin:0">' + c.on + ' of ' + c.list + ' on your SNA list' + (c.add ? ' · ' + c.add + ' new (not on your list)' : '') + '</small></span></div>'; };
+    const joinedLine = () => { const c = joinedCount(); return '<div style="display:flex;align-items:center;gap:10px;background:var(--green-soft,#e3f2e9);border-radius:12px;padding:10px 12px;margin:8px 0"><b style="font-size:1.6rem;color:var(--green)">' + c.all + '</b><span style="flex:1">students signed up for the SNA app<br><small class="helper" style="margin:0">' + c.on + ' of ' + c.list + ' on your SNA list' + (c.add ? ' · ' + c.add + ' new (not on your list)' : '') + '</small></span>' + (c.list - c.on > 0 ? '<button type="button" class="btn ghost small" data-notjoined>' + (c.list - c.on) + ' not yet ›</button>' : '') + '</div>'; };
+    // Students on the SNA list who haven't signed in to the app yet
+    function notJoined() {
+      const keys = new Set(pJoins.map(x => x.key)), list = members.filter(m => m.active && m.lvl >= 0 && !keys.has(String(m.email || '').toLowerCase())).sort((a, b) => a.lvl - b.lvl || a.name.localeCompare(b.name));
+      const withEm = list.filter(m => /@/.test(m.email || '')), link = location.href.split('#')[0].replace(/[^/]*$/, '') + 'students.html?t=' + settings.student_token;
+      const body = 'Hi SNA members,\n\nYou haven\'t signed in to our new SNA app yet. It only takes a minute, and it\'s where you:\n• log volunteer hours, blood or plasma donations, and donations for SNA points\n• see your points and dues status\n• sign up for SNA events and get reminders\n• see announcements and message me\n\nSign in here with your name, ATU email, level and cell phone:\n' + link + '\n\nTip: once it opens, add it to your home screen so it works like an app.\n\nThank you!\nDr. Escobar';
+      open('<h2>🙋 Not signed up yet (' + list.length + ')</h2><p class="helper">Students on your SNA list who haven\'t signed in to the app.' + (list.length - withEm.length ? ' ' + (list.length - withEm.length) + ' have no email on file.' : '') + '</p>' +
+        [0, 1, 2, 3, 4].filter(L => list.some(m => m.lvl === L)).map(L => '<h3 style="margin:10px 0 4px">Level ' + L + ' (' + list.filter(m => m.lvl === L).length + ')</h3>' + list.filter(m => m.lvl === L).map(m => '<div class="pay"><span>' + esc(m.name) + '<br><small class="helper" style="margin:0">' + esc(m.email || 'no email') + '</small></span></div>').join('')).join('') +
+        '<div class="actions"><button type="button" class="btn" id="njMail"' + (withEm.length ? '' : ' disabled') + '>✉️ Email them the link (' + withEm.length + ')</button><button type="button" class="btn ghost small" id="njCopy">Copy emails</button><button type="button" class="btn ghost" id="njX">Close</button></div>');
+      $('njMail').onclick = () => { location.href = 'mailto:sescobar@atu.edu?bcc=' + encodeURIComponent(withEm.map(m => m.email.trim()).join(',')) + '&subject=' + encodeURIComponent('Please sign in to the SNA app') + '&body=' + encodeURIComponent(body); };
+      $('njCopy').onclick = () => copy(withEm.map(m => m.email.trim()).join('; '), 'Emails copied ✓');
+      $('njX').onclick = () => close();
+    }
+    document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-notjoined]')) notJoined(); });
+    // End-of-semester spreadsheet: one row per student
+    function semesterExport() {
+      const T = cur(), keys = new Set(pJoins.map(x => x.key));
+      const rows = members.filter(m => m.active).sort((a, b) => a.lvl - b.lvl || a.name.localeCompare(b.name)).map(m => {
+        const its = pLog.filter(l => l.member_id === m.id && l.term_key === T), f = pFinal.find(x => x.member_id === m.id && x.term_key === T), ok = its.filter(l => l.status === 'approved');
+        const hrs = k => Math.round(ok.filter(l => !k || l.kind === k).reduce((t, l) => t + Number(l.hours || 0), 0) * 100) / 100;
+        const P = m.points || {}, cordTot = Object.values(P).reduce((t, v) => t + Number(v || 0), 0);
+        return [m.name, m.lvl, m.email || '', m.phone || '', m.role || '', m.paid_through >= T ? 'Paid' : 'Not paid', keys.has(String(m.email || '').toLowerCase()) ? 'Yes' : 'No',
+          hrs('activity'), hrs('recognition'), hrs('outside'), ok.filter(l => l.kind === 'blood' || l.kind === 'plasma').reduce((t, l) => t + Number(l.qty || 0), 0), ok.filter(l => l.kind === 'items').reduce((t, l) => t + Number(l.amount || 0), 0),
+          pCalc(its), its.filter(l => l.status === 'pending').length, !f ? 'Not finalized' : f.status === 'approved' ? 'Approved' : f.status === 'pending' ? 'Waiting for you' : 'Sent back', f && f.status === 'approved' ? Number(f.total) : '',
+          [0, 1, 2, 3, 4].map(k => P[k] != null ? Number(P[k]) : '').join(' / '), Math.round(cordTot * 100) / 100];
+      });
+      sendFile('SNA end of semester ' + termName(T) + '.csv', [['Student', 'Level', 'ATU email', 'Cell', 'SNA position', 'Dues ' + termName(T), 'Signed up for app', 'Event/activity hours', 'Recognition Ceremony hours', 'Outside volunteer hours', 'Blood/plasma donations', 'Item donations $', 'Approved points so far', 'Items waiting', 'Final status', 'Final points', 'Points L0 / L1 / L2 / L3 / L4', 'Cords points total']].concat(rows).map(csvLine).join('\n'));
+    }
     const ptsWaiting = () => pFinal.filter(f => f.status === 'pending' && f.term_key === cur()).length + pRec.filter(r => r.status === 'pending').length + pLog.filter(l => l.status === 'pending' && l.source === 'checkin' && l.fixed_by_student).length;
     // Open private proof files (receipts, photos) in a new tab.
     async function openFiles(paths) {
@@ -823,11 +853,12 @@
       const i = settings.sna_info || {}, due = settings.pt_due && new Date(settings.pt_due) >= tStart ? new Date(settings.pt_due).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : '';
       if (newTerm) i.meetings = (i.meetings || []).filter(m => m.at && new Date(m.at) >= tStart);
       const mrow = m => '<div class="mRow" style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin:6px 0"><input type="date" class="mD" value="' + esc(m.date || '') + '"><input type="time" class="mT" value="' + esc(m.time || '') + '"><button type="button" class="btn ghost small mX" aria-label="Remove">✕</button><input class="mU" placeholder="Webex link" value="' + esc(m.url || '') + '" style="grid-column:1/-1"></div>';
-      open('<h2>⚙️ Dates, meetings & announcement</h2>' + (newTerm || !due ? '<div class="card" style="border-left:6px solid var(--red);margin:6px 0"><b>📅 ' + termName(cur()) + ':</b> set the due date and meetings for this semester so students see the right dates.</div>' : '') + '<p class="helper">Students see these on their SNA pages. After the due date, students can\'t send points, dues receipts or donations.</p>' +
+      open('<h2>⚙️ Dates, meetings & leaderboard</h2>' + (newTerm || !due ? '<div class="card" style="border-left:6px solid var(--red);margin:6px 0"><b>📅 ' + termName(cur()) + ':</b> set the due date and meetings for this semester so students see the right dates.</div>' : '') + '<p class="helper">Students see these on their SNA pages. After the due date, students can\'t send points, dues receipts or donations.</p>' +
         '<label>Points, dues & donations due (by midnight Central)<input id="sDue" type="date" value="' + esc(due) + '"></label>' +
         '<label>Cash App<input id="sCash" value="' + esc(i.cashapp || '$atunursing') + '" placeholder="$atunursing"></label>' +
         '<label>SNA meetings (Webex)</label><div id="mRows">' + (i.meetings || []).map(mrow).join('') + '</div><div class="actions"><button type="button" class="btn ghost small" id="mAdd">➕ Add a meeting</button></div>' +
-        '<label>📣 Announcement (shows at the top of the student pages; leave blank for none)<textarea id="sAnn" rows="3" maxlength="600" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Blood drive Thursday in Dean Hall!">' + esc(i.announce || '') + '</textarea></label>' +
+        '<label style="display:flex;gap:10px;align-items:flex-start;margin-top:12px"><input type="checkbox" id="sBoard" style="width:auto;margin-top:4px"' + (i.board === 'off' ? '' : ' checked') + '><span><b>🏆 Show the leaderboard</b><br><small class="helper" style="margin:0">Students see the top 5 point earners in their own level (first name and last initial, approved points only).</small></span></label>' +
+        '<p class="helper">📣 Announcements are now in the 💬 Chat tab.</p>' +
         '<div class="actions"><button type="button" class="btn" id="sSave">Save</button><button type="button" class="btn ghost" id="sX">Back</button></div>');
       const wireX = () => document.querySelectorAll('.mX').forEach(b => b.onclick = () => b.parentNode.remove());
       wireX();
@@ -837,7 +868,7 @@
         const meetings = [...document.querySelectorAll('.mRow')].map(r => ({ date: r.querySelector('.mD').value, time: r.querySelector('.mT').value, url: r.querySelector('.mU').value.trim() })).filter(m => m.date && m.time);
         let cash = $('sCash').value.trim(); if (cash && !cash.startsWith('$')) cash = '$' + cash;
         $('sSave').disabled = true;
-        const r = await sb.rpc('dues_points_set_info', { p_due: $('sDue').value || null, p_info: { cashapp: cash, meetings, announce: $('sAnn').value.trim() } });
+        const r = await sb.rpc('dues_points_set_info', { p_due: $('sDue').value || null, p_info: { cashapp: cash, meetings, board: $('sBoard').checked ? 'on' : 'off' } });
         if (r.error || !r.data || !r.data.ok) { toast('Could not save' + (r.error ? ': ' + r.error.message : '')); $('sSave').disabled = false; return; }
         const s2 = await sb.from('dues_settings').select('*').maybeSingle(); if (!s2.error && s2.data) settings = s2.data;
         toast('Saved ✓ Students see it now'); pointsPanel();
@@ -1080,7 +1111,7 @@
       (mode === 'points' ? html => { close(); $('view').innerHTML = '<div class="card">' + html + '</div>'; scrollTo(0, 0); } : open)('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
         joinedLine() +
         '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button><button type="button" class="btn" id="pEvents">📅 Events, sign-ups & check-in</button></div>' +
-        '<div class="actions"><button type="button" class="btn ghost small" id="pReport">📊 Level report</button><button type="button" class="btn ghost small" id="pMail">📧 Email reminders</button><button type="button" class="btn ghost small" id="pSet">⚙️ Dates, meetings & announcement</button></div>' +
+        '<div class="actions"><button type="button" class="btn ghost small" id="pReport">📊 Level report</button><button type="button" class="btn ghost small" id="pExport">📥 End-of-semester spreadsheet</button><button type="button" class="btn ghost small" id="pMail">📧 Email reminders</button><button type="button" class="btn ghost small" id="pSet">⚙️ Dates, meetings & leaderboard</button></div>' +
         '<p class="helper" style="margin:2px 0 0">📅 Due ' + (settings.pt_due ? esc(new Date(settings.pt_due).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/Chicago' })) + ' by midnight' : 'date not set') + ((settings.sna_info || {}).announce ? ' · 📣 announcement on' : '') + '</p>' +
         (recWait.length ? '<h3 style="margin:14px 0 4px">💵 Dues receipts to check (' + recWait.length + ')</h3>' + recWait.map(rc => { const m = members.find(x => x.id === rc.member_id);
           return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(rc.name) + ' <small class="helper">L' + esc(rc.lvl) + '</small></b><span class="tag ' + (m ? (m.paid_through >= T ? 'paid' : 'unpaid') : 'grad') + '">' + (m ? (m.paid_through >= T ? 'Already paid' : 'Unpaid') : 'Not on list') + '</span></div>' +
@@ -1112,6 +1143,7 @@
       $('pEvents').onclick = () => eventsPanel();
       $('pFac').onclick = () => facultyApprovals();
       $('pReport').onclick = () => levelReport();
+      $('pExport').onclick = () => semesterExport();
       $('pMail').onclick = () => emailReminders();
       $('pSet').onclick = () => ptsSettings();
       $('actSave').onclick = async () => { const list = [...document.querySelectorAll('.actRow')].map(r => ({ name: r.querySelector('.aN').value.trim(), rate: Math.round(Number(r.querySelector('.aR').value) * 1000) / 1000 })).filter(a => a.name && a.rate > 0 && a.rate <= 2).slice(0, 60); if (fail(await sb.from('dues_settings').update({ pt_activities: list }).eq('owner', user.id))) return; settings.pt_activities = list; toast('Activities list saved ✓'); pointsPanel(); };
