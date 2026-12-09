@@ -281,10 +281,10 @@
     function signInView(msg) {
       $('sub').textContent = 'My SNA points';
       const w = who || {};
-      $('view').innerHTML = '<div class="card"><h2>🔑 Sign in</h2><p class="muted" style="margin:0">Enter your name as it is at school, your ATU email, your level and your cell phone. All are required.</p>' +
+      $('view').innerHTML = '<div class="card"><h2>🔑 Sign in</h2><p class="muted" style="margin:0">Enter your name as it is at school, your ATU email, your level and your cell phone. All are required.</p><p class="muted" style="margin:6px 0 0"><b>Level:</b> pick the level you\'ll be in for <b id="lvTerm">' + esc(signInView.term || 'this semester') + '</b>, not last semester\'s.</p>' +
         '<div class="grid2"><label>First name<input id="f" autocomplete="given-name" autocapitalize="words" value="' + esc(w.first || '') + '"></label><label>Last name<input id="l" autocomplete="family-name" autocapitalize="words" value="' + esc(w.last || '') + '"></label></div>' +
         '<label>ATU email<input id="em" type="email" autocomplete="email" inputmode="email" placeholder="you@atu.edu" value="' + esc(w.email || '') + '"></label>' +
-        '<div class="grid2"><label>Your level now<select id="v"><option value="">Pick…</option>' + [0, 1, 2, 3, 4].map(l => '<option value="' + l + '"' + (w.lvl === l ? ' selected' : '') + '>Level ' + l + '</option>').join('') + '</select></label>' +
+        '<div class="grid2"><label><span id="lvLbl">Your level for ' + esc(signInView.term || 'this semester') + '</span><select id="v"><option value="">Pick…</option>' + [0, 1, 2, 3, 4].map(l => '<option value="' + l + '"' + (w.lvl === l ? ' selected' : '') + '>Level ' + l + '</option>').join('') + '</select></label>' +
         '<label>Cell phone<input id="ph" type="tel" autocomplete="tel" inputmode="tel" placeholder="479-555-1234" value="' + esc(w.phone || '') + '"></label></div>' +
         '<button type="button" class="btn" id="go">Sign in</button><div id="out">' + (msg || '') + '</div></div>' +
         '<p class="muted">Questions? Email Dr. Escobar at ' + MAIL + '.</p>';
@@ -302,6 +302,7 @@
         } catch (e) { $('out').innerHTML = note(false, 'Something went wrong. Please try again.'); }
         $('go').disabled = false;
       };
+      if (!signInView.term) rpc('dues_points_info', { p_token: token }).then(x => { if (x && x.term) { signInView.term = x.term; if ($('lvLbl')) $('lvLbl').textContent = 'Your level for ' + x.term; if ($('lvTerm')) $('lvTerm').textContent = x.term; } }).catch(() => {});
       $('go').onclick = go; $('ph').onkeydown = e => { if (e.key === 'Enter') go(); };
     }
 
