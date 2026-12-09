@@ -121,7 +121,7 @@
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
     }
     const csvLine = r => r.map(x => /[",\n]/.test(String(x)) ? '"' + String(x).replace(/"/g, '""') + '"' : String(x)).join(',');
-    let pLog = [], pFinal = [], approvers = [], pRec = [];
+    let pLog = [], pFinal = [], approvers = [], pRec = [], pJoins = [];
     let user = null, settings = null, members = [], payments = [], filter = 'all', lvlFilter = 'all', find = '', banner = '', mode = 'dues', cFilter = 'all', classFilter = 'all';
     // Cords: up to 2 points a level; 5 or more points in all = free cords.
     const FREE = 5;
@@ -568,20 +568,24 @@
       return Math.min(2, Math.round(raw * 100) / 100);
     }
     async function loadPts() {
-      const [l, f, a, r] = await Promise.all([
+      const [l, f, a, r, j] = await Promise.all([
         sb.from('dues_points_log').select('*').order('created_at'),
         sb.from('dues_points_final').select('*').order('created_at'),
         sb.from('dues_approvers').select('*').order('name'),
-        sb.from('dues_receipts').select('*').order('created_at')
+        sb.from('dues_receipts').select('*').order('created_at'),
+        sb.from('dues_joins').select('*').eq('kind', 'student')
       ]);
       if (l.error || f.error || a.error || r.error) return;
-      pLog = l.data || []; pFinal = f.data || []; approvers = a.data || []; pRec = r.data || [];
+      pLog = l.data || []; pFinal = f.data || []; approvers = a.data || []; pRec = r.data || []; if (j && !j.error) pJoins = j.data || [];
     }
     async function refreshPts() {
       const [m] = await Promise.all([sb.from('dues_members').select('*').order('name'), loadPts()]);
       if (!m.error) members = m.data || [];
       draw(); pointsPanel();
     }
+    // Students who have signed in to the SNA app (on your list vs. new)
+    const joinedCount = () => { const em = new Set(members.filter(m => m.active).map(m => String(m.email || '').toLowerCase())), keys = pJoins.map(x => x.key).filter(k => k !== 'sescobar@atu.edu'), on = keys.filter(k => em.has(k)).length; return { all: keys.length, on, add: keys.length - on, list: members.filter(m => m.active && m.lvl >= 0).length }; };
+    const joinedLine = () => { const c = joinedCount(); return '<div style="display:flex;align-items:center;gap:10px;background:var(--green-soft,#e3f2e9);border-radius:12px;padding:10px 12px;margin:8px 0"><b style="font-size:1.6rem;color:var(--green)">' + c.all + '</b><span>students signed up for the SNA app<br><small class="helper" style="margin:0">' + c.on + ' of ' + c.list + ' on your SNA list' + (c.add ? ' · ' + c.add + ' new (not on your list)' : '') + '</small></span></div>'; };
     const ptsWaiting = () => pFinal.filter(f => f.status === 'pending' && f.term_key === cur()).length + pRec.filter(r => r.status === 'pending').length + pLog.filter(l => l.status === 'pending' && l.source === 'checkin' && l.fixed_by_student).length;
     // Open private proof files (receipts, photos) in a new tab.
     async function openFiles(paths) {
@@ -740,37 +744,45 @@
     }
 
     // ---- Chat: SNA group chat + private messages with students ----
-    let chatRows = [], chatThread = 'group', chatPoll = null;
+    let chatRows = [], chatThread = 'group', chatPoll = null, annRows = [];
     async function loadChatRows() { const r = await sb.from('dues_chat').select('*').order('created_at', { ascending: false }).limit(1500); if (!r.error) chatRows = (r.data || []).reverse(); }
     const chatUnread = () => chatRows.filter(c => !c.from_owner && !c.read_by_owner).length;
     async function drawChatAdmin(reload) {
-      if (reload !== false) await loadChatRows();
+      if (reload !== false) { await loadChatRows(); const j = await sb.from('dues_joins').select('*').eq('kind', 'student'); if (!j.error) pJoins = j.data || []; }
       $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · Chat';
       const threads = [...new Set(chatRows.filter(c => c.thread !== 'group').map(c => c.thread))].map(t => { const xs = chatRows.filter(c => c.thread === t), m = members.find(x => x.id === t); return { t, name: m ? m.name : (xs.find(c => !c.from_owner) || {}).name || 'Student', last: xs[xs.length - 1], unread: xs.filter(c => !c.from_owner && !c.read_by_owner).length }; }).sort((a, b) => String(b.last.created_at).localeCompare(String(a.last.created_at)));
       const gUnread = chatRows.filter(c => c.thread === 'group' && !c.from_owner && !c.read_by_owner).length;
+      if (chatThread === 'ann') { const r = await sb.from('dues_announcements').select('*').order('created_at', { ascending: false }); if (!r.error) annRows = r.data || []; }
+      const tName = t => t === 'group' ? '👥 Group' : '🔒 ' + esc(((members.find(x => x.id === t) || threads.find(x => x.t === t) || { name: 'Student' }).name).split(',').reverse().join(' ').trim());
       const cur1 = chatRows.filter(c => c.thread === chatThread), who1 = chatThread === 'group' ? '👥 SNA group chat' : '🔒 ' + esc((members.find(x => x.id === chatThread) || threads.find(x => x.t === chatThread) || { name: 'Student' }).name);
       const nm = c => c.from_owner ? 'You' : esc(c.name);
-      $('view').innerHTML = '<div class="card"><div class="tabs" style="flex-wrap:wrap"><button type="button" class="chip' + (chatThread === 'group' ? ' on' : '') + '" data-th="group">👥 Group' + (gUnread ? ' •' + gUnread : '') + '</button>' + threads.map(x => '<button type="button" class="chip' + (chatThread === x.t ? ' on' : '') + '" data-th="' + x.t + '">' + esc(x.name.split(',').reverse().join(' ').trim()) + (x.unread ? ' •' + x.unread : '') + '</button>').join('') + '</div>' +
+      $('view').innerHTML = '<div class="card">' + joinedLine() + '<div class="tabs" style="flex-wrap:wrap"><button type="button" class="chip' + (chatThread === 'all' ? ' on' : '') + '" data-th="all">📥 All messages' + (chatUnread() ? ' •' + chatUnread() : '') + '</button><button type="button" class="chip' + (chatThread === 'ann' ? ' on' : '') + '" data-th="ann">📣 Announcements</button><button type="button" class="chip' + (chatThread === 'group' ? ' on' : '') + '" data-th="group">👥 Group' + (gUnread ? ' •' + gUnread : '') + '</button>' + threads.map(x => '<button type="button" class="chip' + (chatThread === x.t ? ' on' : '') + '" data-th="' + x.t + '">' + esc(x.name.split(',').reverse().join(' ').trim()) + (x.unread ? ' •' + x.unread : '') + '</button>').join('') + '</div>' +
         '<div class="actions"><button type="button" class="btn small" id="annPost">📣 Post announcement</button></div>' +
         '<div class="actions"><select id="newDm" style="flex:1"><option value="">✉️ Message a student privately…</option>' + members.filter(m => m.active && m.lvl >= 0).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')' + (/@atu\.edu$/i.test(m.email || '') ? '' : ' – not signed in yet') + '</option>').join('') + '</select></div></div>' +
-        '<div class="card"><h2 style="margin:0 0 6px">' + who1 + '</h2><p class="helper" style="margin:0 0 6px">' + (chatThread === 'group' ? 'Everyone in SNA sees this. Your messages alert every student who turned on alerts.' : 'Only you and this student see this.') + '</p>' +
+        (chatThread === 'all' ? '<div class="card"><h2 style="margin:0 0 6px">📥 All messages</h2><p class="helper" style="margin:0 0 6px">Every group and private message, newest first. Tap one to open that conversation and reply.</p>' +
+            (chatRows.length ? chatRows.slice().reverse().map(c => '<div class="pay" data-open="' + esc(c.thread) + '" style="cursor:pointer;align-items:flex-start' + (!c.from_owner && !c.read_by_owner ? ';background:var(--gold-soft,#fff4d1)' : '') + '"><span><small class="helper" style="margin:0">' + tName(c.thread) + ' · ' + new Date(c.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (!c.from_owner && !c.read_by_owner ? ' · <b>new</b>' : '') + '</small><br><b>' + (c.from_owner ? 'You' : esc(c.name)) + ':</b> <span style="white-space:pre-wrap">' + esc(c.body) + '</span></span></div>').join('') : '<p class="helper">No messages yet.</p>') + '</div>'
+          : chatThread === 'ann' ? '<div class="card"><h2 style="margin:0 0 6px">📣 All announcements</h2><p class="helper" style="margin:0 0 6px">Students see all of these, newest first. 🗑 removes one.</p>' +
+            (annRows.length ? annRows.map((a, k) => '<div class="pay" style="align-items:flex-start"><span><small class="helper" style="margin:0">' + new Date(a.created_at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (k ? '' : ' · newest') + '</small><br><span style="white-space:pre-wrap">' + esc(a.body) + '</span></span><button type="button" class="btn ghost small" data-adel="' + a.id + '" aria-label="Delete announcement">🗑</button></div>').join('') : '<p class="helper">No announcements yet. Tap 📣 Post announcement.</p>') + '</div>'
+          :         '<div class="card"><h2 style="margin:0 0 6px">' + who1 + '</h2><p class="helper" style="margin:0 0 6px">' + (chatThread === 'group' ? 'Everyone in SNA sees this. Your messages alert every student who turned on alerts.' : 'Only you and this student see this.') + '</p>' +
         '<div id="admChat" style="max-height:52vh;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px">' +
         (cur1.length ? cur1.map(c => '<div style="display:flex;justify-content:' + (c.from_owner ? 'flex-end' : 'flex-start') + ';margin:6px 0"><div style="max-width:84%;padding:8px 12px;border-radius:14px;' + (c.from_owner ? 'background:var(--navy);color:#fff' : 'background:var(--card);border:1px solid var(--line)') + '"><b style="font-size:.8rem">' + nm(c) + '</b> <button type="button" data-cdel="' + c.id + '" aria-label="Delete message" style="background:none;border:0;color:inherit;opacity:.6;cursor:pointer;font-size:.8rem">🗑</button><br><span style="white-space:pre-wrap">' + esc(c.body) + '</span><div style="font-size:.7rem;opacity:.7;text-align:right">' + new Date(c.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '</div></div></div>').join('') : '<p class="helper" style="text-align:center">No messages yet.</p>') + '</div>' +
-        '<div style="display:flex;gap:8px;margin-top:8px"><textarea id="admIn" rows="2" maxlength="1000" placeholder="' + (chatThread === 'group' ? 'Message everyone…' : 'Reply privately…') + '" style="flex:1;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"></textarea><button type="button" class="btn" id="admGo">Send</button></div></div>';
+        '<div style="display:flex;gap:8px;margin-top:8px"><textarea id="admIn" rows="2" maxlength="1000" placeholder="' + (chatThread === 'group' ? 'Message everyone…' : 'Reply privately…') + '" style="flex:1;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"></textarea><button type="button" class="btn" id="admGo">Send</button></div></div>');
       wireModes();
-      const list = $('admChat'); list.scrollTop = list.scrollHeight;
-      const unread = cur1.filter(c => !c.from_owner && !c.read_by_owner).map(c => c.id);
+      const list = $('admChat'); if (list) list.scrollTop = list.scrollHeight;
+      document.querySelectorAll('[data-open]').forEach(r => r.onclick = () => { chatThread = r.dataset.open; drawChatAdmin(false); });
+      document.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => { if (!confirm('Remove this announcement?')) return; if (fail(await sb.from('dues_announcements').delete().eq('id', b.dataset.adel))) return; const s2 = await sb.from('dues_settings').select('*').maybeSingle(); if (s2.data) settings = s2.data; toast('Removed'); drawChatAdmin(false); });
+      const unread = (chatThread === 'all' || chatThread === 'ann' ? [] : cur1).filter(c => !c.from_owner && !c.read_by_owner).map(c => c.id);
       if (unread.length) { await sb.from('dues_chat').update({ read_by_owner: true }).in('id', unread); chatRows.forEach(c => { if (unread.includes(c.id)) c.read_by_owner = true; }); drawNav(); }
       document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { chatThread = b.dataset.th; drawChatAdmin(false); });
       $('annPost').onclick = () => {
         const cur0 = (settings.sna_info || {}).announce || '';
-        open('<h2>📣 Announcement</h2><p class="helper">Shows at the top of the student home page and the points page. Leave it blank to remove it.</p><textarea id="anTxt" rows="4" maxlength="600" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Blood drive Thursday in Dean Hall!">' + esc(cur0) + '</textarea><label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="anAlert" checked style="width:20px;height:20px"> Also send a phone alert to students</label><div class="actions"><button type="button" class="btn" id="anGo">Post</button><button type="button" class="btn ghost" id="anX">Cancel</button></div>');
+        open('<h2>📣 Announcement</h2><p class="helper">Adds a new announcement to the top of the list on the student pages. Earlier ones stay below it.</p><textarea id="anTxt" rows="4" maxlength="600" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Blood drive Thursday in Dean Hall!"></textarea><label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="anAlert" checked style="width:20px;height:20px"> Also send a phone alert to students</label><div class="actions"><button type="button" class="btn" id="anGo">Post</button><button type="button" class="btn ghost" id="anX">Cancel</button></div>');
         $('anX').onclick = close;
-        $('anGo').onclick = async () => { const t = $('anTxt').value.trim(); $('anGo').disabled = true; const r = await sb.rpc('dues_post_announcement', { p_text: t, p_alert: $('anAlert').checked }); if (r.error || !r.data.ok) { toast('Could not post'); $('anGo').disabled = false; return; } settings.sna_info = Object.assign({}, settings.sna_info || {}, { announce: t }); close(); toast(t ? '📣 Posted' + ($('anAlert') && $('anAlert').checked ? '' : '') : 'Announcement removed'); };
+        $('anGo').onclick = async () => { const t = $('anTxt').value.trim(); if (!t) { toast('Type the announcement'); return; } $('anGo').disabled = true; const r = await sb.rpc('dues_post_announcement', { p_text: t, p_alert: $('anAlert').checked }); if (r.error || !r.data.ok) { toast('Could not post'); $('anGo').disabled = false; return; } settings.sna_info = Object.assign({}, settings.sna_info || {}, { announce: t }); close(); toast('📣 Posted'); chatThread = 'ann'; drawChatAdmin(false); };
       };
       $('newDm').onchange = () => { if ($('newDm').value) { chatThread = $('newDm').value; drawChatAdmin(false); } };
       document.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this message for everyone?')) return; if (fail(await sb.from('dues_chat').delete().eq('id', b.dataset.cdel))) return; drawChatAdmin(); });
-      $('admGo').onclick = async () => {
+      if ($('admGo')) $('admGo').onclick = async () => {
         const body = $('admIn').value.trim(); if (!body) return;
         if (chatThread === 'group' && !confirm('Send to everyone in SNA? Students with alerts on will get a phone alert.')) return;
         $('admGo').disabled = true;
@@ -1066,6 +1078,7 @@
       const stuLink = location.href.split('#')[0].replace(/[^/]*$/, '') + 'points.html?t=' + settings.student_token;
       const apLink = a => location.href.split('#')[0].replace(/[^/]*$/, '') + 'approve.html?f=' + a.token;
       (mode === 'points' ? html => { close(); $('view').innerHTML = '<div class="card">' + html + '</div>'; scrollTo(0, 0); } : open)('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
+        joinedLine() +
         '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button><button type="button" class="btn" id="pEvents">📅 Events, sign-ups & check-in</button></div>' +
         '<div class="actions"><button type="button" class="btn ghost small" id="pReport">📊 Level report</button><button type="button" class="btn ghost small" id="pMail">📧 Email reminders</button><button type="button" class="btn ghost small" id="pSet">⚙️ Dates, meetings & announcement</button></div>' +
         '<p class="helper" style="margin:2px 0 0">📅 Due ' + (settings.pt_due ? esc(new Date(settings.pt_due).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/Chicago' })) + ' by midnight' : 'date not set') + ((settings.sna_info || {}).announce ? ' · 📣 announcement on' : '') + '</p>' +
