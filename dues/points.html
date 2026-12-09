@@ -37,6 +37,8 @@
     .note { background: var(--gold-soft); border-left: 5px solid var(--gold); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
     .muted { color: var(--muted); font-size: .9rem; }
     .muted a, .note a { color: var(--green); font-weight: 700; }
+    .card a { color: var(--green); font-weight: 700; }
+    @media (prefers-color-scheme: dark) { .card a { color: var(--gold); } }
     .me { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     .me b { font-size: 1.15rem; }
     .paid { background: var(--green); color: #fff; font-weight: 800; border-radius: 99px; padding: 6px 14px; white-space: nowrap; }
@@ -127,7 +129,25 @@
 
     // Signed in = ATU email remembered on this phone (and name/level for students not on the list yet).
     const store = { get: () => { try { return JSON.parse(localStorage.getItem('snaPoints') || 'null'); } catch (e) { return null; } }, set: v => { try { localStorage.setItem('snaPoints', JSON.stringify(v)); } catch (e) {} }, clear: () => { try { localStorage.removeItem('snaPoints'); } catch (e) {} } };
-    let who = store.get(), me = null, kind = '', lastMsg = '';
+    let who = store.get(), me = null, kind = '', lastMsg = '', view = 'now';
+    const dueText = () => me.due ? new Date(me.due).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Chicago' }) + ' by midnight (Central)' : '';
+    const daysLeft = () => { if (!me.due) return null; const d = Math.ceil((new Date(me.due) - Date.now()) / 864e5); return d; };
+    function cashApp() { const i = me.info || {}; return i.cashapp ? '<a href="' + esc(i.cashapp_url || 'https://cash.app/' + i.cashapp) + '" target="_blank" rel="noopener">' + esc(i.cashapp) + '</a>' : ''; }
+    function reminders() {
+      const i = me.info || {}, ms = i.meetings || [], dl = daysLeft();
+      return '<div class="card" style="border-left:6px solid var(--gold)"><h2>📌 ' + esc(me.term) + ' reminders</h2>' +
+        (me.due ? '<p style="margin:0 0 8px"><b>📅 Due ' + esc(dueText()) + '</b><br><span class="muted">SNA points, dues and donations' + (me.closed ? ' — submissions are closed.' : dl != null && dl >= 0 ? ' · ' + (dl === 0 ? 'due today!' : dl + ' day' + (dl === 1 ? '' : 's') + ' left') : '') + '</span></p>' : '') +
+        '<p style="margin:0 0 8px"><b>💵 Dues are ' + money(me.amount || 5) + ' a semester.</b>' + (i.cashapp ? ' Cash App is the easiest way to pay: ' + cashApp() + '. Just put your name and level in the note so Dr. Escobar knows who it\'s from.' : '') + '</p>' +
+        (ms.length ? '<p style="margin:0"><b>🗓 SNA meetings on Webex</b></p>' + ms.map(m => { const past = m.at && new Date(m.at) < Date.now() - 3 * 36e5; return '<p style="margin:4px 0 0' + (past ? ';opacity:.55' : '') + '">' + (past ? '✓ ' + esc(m.label) + ' <span class="muted">(done)</span>' : '<a href="' + esc(m.url) + '" target="_blank" rel="noopener">' + esc(m.label) + '</a>') + '</p>'; }).join('') : '') + '</div>';
+    }
+    function prevView() {
+      const pv = me.prev || {}, L = Number(pv.lvl);
+      return '<div class="card"><h2>📁 ' + esc(pv.term || 'Last semester') + (L >= 0 ? ' · Level ' + L : '') + '</h2>' +
+        (L >= 0 ? '<div class="total"><b>' + (pv.points != null ? Number(pv.points) : 0) + '</b><span class="muted">SNA points awarded</span></div>' + (pv.points == null ? '<p class="muted" style="margin:6px 0 0">No points recorded for ' + esc(pv.term) + '.</p>' : '')
+          : '<p class="muted" style="margin:0">You weren\'t in a nursing level in ' + esc(pv.term) + ', so there are no points for that semester.</p>') +
+        '<div class="note">The SNA points form submission for ' + esc(pv.term || 'that semester') + ' has ended.</div>' +
+        '<p class="muted" style="margin:0">Think your points are wrong? Email Dr. Escobar at ' + MAIL + '.</p></div>';
+    }
 
     // Shrink big phone photos before sending; other files go as they are.
     async function shrink(f) {
@@ -210,6 +230,15 @@
           (me.paid ? '<span class="paid">✓ Dues paid</span>' : '<span class="unpaid">Dues not paid</span>') + '</div>' +
           (me.on_list ? '' : '<p class="muted" style="margin:8px 0 0">You\'re not on the SNA list yet. Send your dues receipt below and Dr. Escobar will add you.</p>') +
           '<p style="margin:8px 0 0"><button type="button" class="link" id="out1">Not you? Sign out</button></p></div>' +
+        (me.prev && me.prev.term ? '<div class="chips" style="margin:4px 0 0"><button type="button" class="chip' + (view === 'now' ? ' on' : '') + '" data-view="now">' + esc(me.term) + '</button><button type="button" class="chip' + (view === 'prev' ? ' on' : '') + '" data-view="prev">' + esc(me.prev.term) + '</button></div>' : '') +
+        (view === 'prev' ? prevView() + levelsCard() + '<p class="muted">Questions? Email Dr. Escobar at ' + MAIL + '.</p>' : nowView());
+      document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; draw(); });
+      $('out1').onclick = () => { store.clear(); who = null; me = null; view = 'now'; signInView(); };
+      if ($('fin')) $('fin').onclick = finalize;
+      if ($('dSend')) wireDues();
+      if ($('send')) wireAdd();
+      function levelsCard() { return me.on_list ? '<div class="card"><h2>🎓 My points by level</h2><p class="muted" style="margin:0">Final, approved points. 5 in all = free graduation cords.</p><div class="lv">' + [0, 1, 2, 3, 4].map(k => '<div class="' + (k === L ? 'now' : '') + '"><small>L' + k + '</small><b>' + (P[k] != null ? Number(P[k]) : '–') + '</b></div>').join('') + '</div></div>' : ''; }
+      function nowView() { return reminders() +
         (me.paid ? '' : duesCard(rc)) +
         '<div class="card"><h2>📊 Level ' + (L >= 0 ? L : '') + ' running total · ' + esc(me.term) + '</h2>' +
           '<div class="total"><b>' + c.total + '</b><span class="muted">of 2 points approved</span></div><div class="bar"><i style="width:' + Math.min(100, c.total / 2 * 100) + '%"></i></div>' +
@@ -219,22 +248,20 @@
           (items.length ? '<div style="margin-top:10px">' + items.map(x => '<div class="item"><span><b>' + esc(KINDS[x.kind].label) + '</b>' + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · ' + esc(detail(x)) : '') + '<br><span class="muted">' + [x.date ? new Date(x.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '', x.source === 'sheet' ? '📋 From sign-in sheet' : x.by ? 'to ' + x.by : '', x.files ? '📎 ' + x.files : '', x.note ? '“' + x.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</span></span><span class="tag ' + x.status + '">' + STATUS[x.status] + '</span></div>').join('') + '</div>' : '<p class="muted">Nothing added yet this semester.</p>') +
           (fin && fin.status === 'approved' ? note(true, '✅ Final: ' + pts(fin.total) + ' approved by Dr. Escobar for Level ' + L + '.')
             : fin && fin.status === 'pending' ? note(true, '📨 Sent to Dr. Escobar for final approval (' + pts(fin.total) + ').')
+            : me.closed ? note(false, '🔒 ' + esc(me.term) + ' submissions are closed.')
             : (fin && fin.status === 'denied' ? note(false, 'Dr. Escobar sent your points back' + (fin.note ? ': “' + esc(fin.note) + '”' : '.') + ' Fix it, then finalize again.') : '') +
               '<button type="button" class="btn gold" id="fin"' + (c.total > 0 ? '' : ' disabled') + '>✅ Finalize my Level ' + L + ' points (' + c.total + ')</button><p class="muted" style="margin:6px 0 0">Tap this when you\'re done for the semester. After you finalize, you can\'t add more.</p>') +
           '<div id="finMsg"></div></div>' +
-        (me.on_list ? '<div class="card"><h2>🎓 My points by level</h2><p class="muted" style="margin:0">Final, approved points. 5 in all = free graduation cords.</p><div class="lv">' + [0, 1, 2, 3, 4].map(k => '<div class="' + (k === L ? 'now' : '') + '"><small>L' + k + '</small><b>' + (P[k] != null ? Number(P[k]) : '–') + '</b></div>').join('') + '</div></div>' : '') +
-        (locked ? '' : addCard()) +
-        '<p class="muted">Questions? Email Dr. Escobar at ' + MAIL + '.</p>';
-      $('out1').onclick = () => { store.clear(); who = null; me = null; signInView(); };
-      if ($('fin')) $('fin').onclick = finalize;
-      if ($('dSend')) wireDues();
-      if ($('send')) wireAdd();
+        levelsCard() +
+        (locked || me.closed ? '' : addCard()) +
+        '<p class="muted">Questions? Email Dr. Escobar at ' + MAIL + '.</p>'; }
     }
 
     function duesCard(rc) {
+      if (me.closed) return '';
       if (rc && rc.status === 'pending') return '<div class="card"><h2>💵 SNA dues</h2>' + note(true, '⏳ Your receipt was sent. Dr. Escobar will mark you paid once she checks it.') + '</div>';
       return '<div class="card"><h2>💵 SNA dues</h2><p style="margin:0">' + DUES_REMINDER + '</p>' +
-        (me.amount > 0 ? '<p class="muted" style="margin:6px 0 0">Dues are ' + money(me.amount) + ' a semester' + (me.pay_info ? '. Pay with ' + esc(me.pay_info.replace(/^pay (with|by) /i, '')) : '') + '.</p>' : '') +
+        '<p class="muted" style="margin:6px 0 0">Dues are ' + money(me.amount || 5) + ' a semester' + ((me.info || {}).cashapp ? '. Pay on Cash App at ' + cashApp() + ' and put your name and level in the note' : me.pay_info ? '. Pay with ' + esc(me.pay_info) : '') + '. Due ' + esc(dueText()) + '.</p>' +
         (rc && rc.status === 'denied' ? note(false, 'Your last receipt couldn\'t be verified' + (rc.reply ? ': “' + esc(rc.reply) + '”' : '.') + ' Please send it again.') : '') +
         '<p style="margin:12px 0 0;font-weight:700">Already paid? Send your receipt.</p>' +
         '<div class="chips" style="margin-top:8px"><button type="button" class="chip on" data-dm="Paper receipt">🧾 Paper receipt</button><button type="button" class="chip" data-dm="Cash App">📱 Cash App</button></div>' +
