@@ -133,9 +133,16 @@
     const dueText = () => me.due ? new Date(me.due).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Chicago' }) + ' by midnight (Central)' : '';
     const daysLeft = () => { if (!me.due) return null; const d = Math.ceil((new Date(me.due) - Date.now()) / 864e5); return d; };
     function cashApp() { const i = me.info || {}; return i.cashapp ? '<a href="' + esc(i.cashapp_url || 'https://cash.app/' + i.cashapp) + '" target="_blank" rel="noopener">' + esc(i.cashapp) + '</a>' : ''; }
+    // SNA Points Policy (from the SNA Points Form) — students agree before finalizing.
+    const POLICY = ['SNA dues must be paid to receive any points.', 'You may earn a maximum of 2 SNA points per semester.', 'Points are applied to one class only and cannot be split between courses.', 'You must have a passing grade (75% or higher) in the class to receive SNA points.', 'Level faculty apply points to the class where they provide the greatest grade benefit, but SNA points cannot be combined with rounding (e.g., 87.5 + 2 points = 89.5, not a 90).', 'Direct all SNA questions to Dr. DuBose — do not email course instructors.', 'SNA points are a privilege, not a right.', 'Only the points finalized here will be awarded.'];
+    const policyBox = () => '<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">📜 SNA Points Policy (read before finalizing)</summary><ol style="margin:8px 0 0;padding-left:20px">' + POLICY.map(p => '<li style="margin:4px 0">' + esc(p) + '</li>').join('') + '</ol></details>' +
+      '<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0 0;color:var(--ink);font-weight:600"><input type="checkbox" id="agree" style="width:22px;height:22px;flex:none;margin:2px 0 0;accent-color:var(--green)"> <span>I agree that I have read and understand the SNA points policies. I will direct any questions about SNA points to Dr. DuBose and will not contact my instructors about how SNA points are applied.</span></label>';
     function reminders() {
       const i = me.info || {}, ms = i.meetings || [], dl = daysLeft();
-      return '<div class="card" style="border-left:6px solid var(--gold)"><h2>📌 ' + esc(me.term) + ' reminders</h2>' +
+      const fin = me.final, done = fin && (fin.status === 'pending' || fin.status === 'approved'), soon = !me.closed && dl != null && dl >= 0 && dl <= 14 && (!me.paid || !done);
+      return (i.announce ? '<div class="card" style="border-left:6px solid var(--green)"><h2>📣 Announcement</h2><p style="margin:0;white-space:pre-wrap">' + esc(i.announce) + '</p></div>' : '') +
+        (soon ? '<div class="msg bad">⏰ ' + (dl === 0 ? 'Due today' : 'Only ' + dl + ' day' + (dl === 1 ? '' : 's') + ' left') + '! ' + [!me.paid ? 'Pay your dues and send your receipt' : '', !done ? 'finalize your SNA points' : ''].filter(Boolean).join(', and ') + ' by ' + esc(dueText()) + '.</div>' : '') +
+        '<div class="card" style="border-left:6px solid var(--gold)"><h2>📌 ' + esc(me.term) + ' reminders</h2>' +
         (me.due ? '<p style="margin:0 0 8px"><b>📅 Due ' + esc(dueText()) + '</b><br><span class="muted">SNA points, dues and donations' + (me.closed ? ' — submissions are closed.' : dl != null && dl >= 0 ? ' · ' + (dl === 0 ? 'due today!' : dl + ' day' + (dl === 1 ? '' : 's') + ' left') : '') + '</span></p>' : '') +
         '<p style="margin:0 0 8px"><b>💵 Dues are ' + money(me.amount || 5) + ' a semester.</b>' + (i.cashapp ? ' Cash App is the easiest way to pay: ' + cashApp() + '. Just put your name and level in the note so Dr. Escobar knows who it\'s from.' : '') + '</p>' +
         (ms.length ? '<p style="margin:0"><b>🗓 SNA meetings on Webex</b></p>' + ms.map(m => { const past = m.at && new Date(m.at) < Date.now() - 3 * 36e5; return '<p style="margin:4px 0 0' + (past ? ';opacity:.55' : '') + '">' + (past ? '✓ ' + esc(m.label) + ' <span class="muted">(done)</span>' : '<a href="' + esc(m.url) + '" target="_blank" rel="noopener">' + esc(m.label) + '</a>') + '</p>'; }).join('') : '') + '</div>';
@@ -245,12 +252,12 @@
           (c.raw > 2 ? '<p class="muted" style="margin:4px 0">You\'ve earned ' + c.raw + ', but 2 is the most per level.</p>' : '') +
           (wait.length ? '<p class="muted" style="margin:4px 0">⏳ ' + wait.length + ' waiting for faculty approval.</p>' : '') +
           '<div class="brk">' + c.parts.filter(p => p[1] > 0).map(p => '<span>' + esc(p[0]) + '</span><span>' + p[1] + '</span>').join('') + '</div>' +
-          (items.length ? '<div style="margin-top:10px">' + items.map(x => '<div class="item"><span><b>' + esc(KINDS[x.kind].label) + '</b>' + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · ' + esc(detail(x)) : '') + '<br><span class="muted">' + [x.date ? new Date(x.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '', x.source === 'sheet' ? '📋 From sign-in sheet' : x.by ? 'to ' + x.by : '', x.files ? '📎 ' + x.files : '', x.note ? '“' + x.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</span></span><span class="tag ' + x.status + '">' + STATUS[x.status] + '</span></div>').join('') + '</div>' : '<p class="muted">Nothing added yet this semester.</p>') +
+          (items.length ? '<div style="margin-top:10px">' + items.map(x => '<div class="item"><span><b>' + esc(KINDS[x.kind].label) + '</b>' + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · ' + esc(detail(x)) : '') + '<br><span class="muted">' + [x.date ? new Date(x.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '', x.source === 'sheet' ? '📋 From sign-in sheet' : x.source === 'checkin' ? '📍 QR check-in' : x.by ? 'to ' + x.by : '', x.files ? '📎 ' + x.files : '', x.note ? '“' + x.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</span></span><span class="tag ' + x.status + '">' + (x.source === 'checkin' && x.status === 'pending' ? 'CHECKED IN' : STATUS[x.status]) + '</span></div>').join('') + '</div>' : '<p class="muted">Nothing added yet this semester.</p>') +
           (fin && fin.status === 'approved' ? note(true, '✅ Final: ' + pts(fin.total) + ' approved by Dr. Escobar for Level ' + L + '.')
             : fin && fin.status === 'pending' ? note(true, '📨 Sent to Dr. Escobar for final approval (' + pts(fin.total) + ').')
             : me.closed ? note(false, '🔒 ' + esc(me.term) + ' submissions are closed.')
             : (fin && fin.status === 'denied' ? note(false, 'Dr. Escobar sent your points back' + (fin.note ? ': “' + esc(fin.note) + '”' : '.') + ' Fix it, then finalize again.') : '') +
-              '<button type="button" class="btn gold" id="fin"' + (c.total > 0 ? '' : ' disabled') + '>✅ Finalize my Level ' + L + ' points (' + c.total + ')</button><p class="muted" style="margin:6px 0 0">Tap this when you\'re done for the semester. After you finalize, you can\'t add more.</p>') +
+              (c.total > 0 ? policyBox() : '') + '<button type="button" class="btn gold" id="fin"' + (c.total > 0 ? '' : ' disabled') + '>✅ Finalize my Level ' + L + ' points (' + c.total + ')</button><p class="muted" style="margin:6px 0 0">Tap this when you\'re done for the semester. After you finalize, you can\'t add more.</p>') +
           '<div id="finMsg"></div></div>' +
         levelsCard() +
         (locked || me.closed ? '' : addCard()) +
@@ -352,9 +359,10 @@
     }
     async function finalize() {
       const items = me.items || [], c = calc(items), w = items.filter(x => x.status === 'pending').length;
+      if (!$('agree') || !$('agree').checked) { $('finMsg').innerHTML = note(false, 'Read the SNA Points Policy and check the box to agree first.'); return; }
       if (!confirm('Send ' + pts(c.total) + ' to Dr. Escobar for final approval?' + (w ? '\n\n' + w + ' item' + (w > 1 ? 's are' : ' is') + ' still waiting for faculty approval and won\'t count.' : '') + (me.paid ? '' : '\n\nYour dues aren\'t marked paid yet. You have to pay your dues to receive SNA points.') + '\n\nYou can\'t add more after this.')) return;
       $('fin').disabled = true;
-      try { const r = await rpc('dues_points_finalize', { p_token: token, p_email: who.email }); if (r.ok) { notify(); await load(); } if ($('finMsg')) $('finMsg').innerHTML = note(r.ok, esc(r.msg)); }
+      try { const r = await rpc('dues_points_finalize', { p_token: token, p_email: who.email, p_agree: true }); if (r.ok) { notify(); await load(); } if ($('finMsg')) $('finMsg').innerHTML = note(r.ok, esc(r.msg)); }
       catch (e) { $('finMsg').innerHTML = note(false, 'Something went wrong. Please try again.'); $('fin').disabled = false; }
     }
 

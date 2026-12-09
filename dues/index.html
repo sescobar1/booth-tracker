@@ -724,18 +724,143 @@
       draw1();
     }
 
+    // ---- Level report for level faculty ----
+    function levelReport() {
+      const T = cur(), base = location.href.split('#')[0].replace(/[^/]*$/, '');
+      const rowsFor = L => members.filter(m => m.active && m.lvl === L).sort((a, b) => a.name.localeCompare(b.name)).map(m => {
+        const its = pLog.filter(l => l.member_id === m.id && l.term_key === T), f = pFinal.find(x => x.member_id === m.id && x.term_key === T);
+        return { m, approved: pCalc(its), waiting: its.filter(l => l.status === 'pending').length, f, paid: m.paid_through >= T };
+      });
+      const fStat = r => !r.f ? 'Not finalized' : r.f.status === 'approved' ? 'Final ✓' : r.f.status === 'pending' ? 'Sent to Dr. Escobar' : 'Sent back';
+      open('<h2>📊 Level report · ' + termName(T) + '</h2><p class="helper">For level faculty: each student\'s SNA points this semester. <b>Final points</b> are the ones you approved; they\'re what faculty apply to a grade.</p><div class="methods">' + [0, 1, 2, 3, 4].map(L => '<button type="button" class="chip" data-rl="' + L + '">Level ' + L + ' (' + members.filter(m => m.active && m.lvl === L).length + ')</button>').join('') + '</div><div class="actions"><button type="button" class="btn ghost small" id="rlCsv">⬇ All levels (spreadsheet)</button><button type="button" class="btn ghost small" id="rlX">Back</button></div>');
+      $('rlX').onclick = () => pointsPanel();
+      document.querySelectorAll('[data-rl]').forEach(b => b.onclick = () => {
+        const L = Number(b.dataset.rl), rows = rowsFor(L);
+        popup(PAGE('Level ' + L + ' SNA points ' + termName(T), '<div class="hdr"><h1>ATU <span>SNA</span> · Level ' + L + ' SNA points</h1><div>' + termName(T) + ' · printed ' + new Date().toLocaleDateString() + '</div></div><main>' +
+          '<p class="sub">Final points were approved by Dr. Escobar after the student finalized and agreed to the SNA Points Policy (2 max per semester; no rounding; one class only; passing grade of 75% or higher required).</p>' +
+          '<table><tr><th>Student</th><th>Dues</th><th class="n">Final points</th><th>Status</th><th class="n">Approved so far</th></tr>' +
+          rows.map(r => '<tr><td>' + esc(r.m.name) + '</td><td>' + (r.paid ? 'Paid' : '<span class="neg">Not paid</span>') + '</td><td class="n"><b>' + (r.f && r.f.status === 'approved' ? Number(r.f.total) : '–') + '</b></td><td>' + fStat(r) + (r.f && r.f.policy_agreed_at ? '<br><span class="sub">policy agreed</span>' : '') + '</td><td class="n">' + r.approved + (r.waiting ? '<br><span class="sub">' + r.waiting + ' waiting</span>' : '') + '</td></tr>').join('') +
+          '</table><button onclick="print()">🖨 Print or save as PDF</button></main>'));
+      });
+      $('rlCsv').onclick = () => {
+        const lines = [['Level', 'Student', 'Dues paid ' + termName(T), 'Final points', 'Status', 'Policy agreed', 'Approved so far', 'Waiting items']];
+        [0, 1, 2, 3, 4].forEach(L => rowsFor(L).forEach(r => lines.push(['Level ' + L, r.m.name, r.paid ? 'Yes' : 'No', r.f && r.f.status === 'approved' ? Number(r.f.total) : '', fStat(r), r.f && r.f.policy_agreed_at ? 'Yes' : '', r.approved, r.waiting])));
+        sendFile('SNA points by level ' + termName(T) + '.csv', lines.map(csvLine).join('\n'));
+      };
+    }
+
+    // ---- Due date, Cash App, meetings and announcement (what students see) ----
+    function ptsSettings() {
+      const i = settings.sna_info || {}, due = settings.pt_due ? new Date(settings.pt_due).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : '';
+      const mrow = m => '<div class="mRow" style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin:6px 0"><input type="date" class="mD" value="' + esc(m.date || '') + '"><input type="time" class="mT" value="' + esc(m.time || '') + '"><button type="button" class="btn ghost small mX" aria-label="Remove">✕</button><input class="mU" placeholder="Webex link" value="' + esc(m.url || '') + '" style="grid-column:1/-1"></div>';
+      open('<h2>⚙️ Dates, meetings & announcement</h2><p class="helper">Students see these on their SNA pages. After the due date, students can\'t send points, dues receipts or donations.</p>' +
+        '<label>Points, dues & donations due (by midnight Central)<input id="sDue" type="date" value="' + esc(due) + '"></label>' +
+        '<label>Cash App<input id="sCash" value="' + esc(i.cashapp || '$atunursing') + '" placeholder="$atunursing"></label>' +
+        '<label>SNA meetings (Webex)</label><div id="mRows">' + (i.meetings || []).map(mrow).join('') + '</div><div class="actions"><button type="button" class="btn ghost small" id="mAdd">➕ Add a meeting</button></div>' +
+        '<label>📣 Announcement (shows at the top of the student pages; leave blank for none)<textarea id="sAnn" rows="3" maxlength="600" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Blood drive Thursday in Dean Hall!">' + esc(i.announce || '') + '</textarea></label>' +
+        '<div class="actions"><button type="button" class="btn" id="sSave">Save</button><button type="button" class="btn ghost" id="sX">Back</button></div>');
+      const wireX = () => document.querySelectorAll('.mX').forEach(b => b.onclick = () => b.parentNode.remove());
+      wireX();
+      $('mAdd').onclick = () => { $('mRows').insertAdjacentHTML('beforeend', mrow({})); wireX(); };
+      $('sX').onclick = () => pointsPanel();
+      $('sSave').onclick = async () => {
+        const meetings = [...document.querySelectorAll('.mRow')].map(r => ({ date: r.querySelector('.mD').value, time: r.querySelector('.mT').value, url: r.querySelector('.mU').value.trim() })).filter(m => m.date && m.time);
+        let cash = $('sCash').value.trim(); if (cash && !cash.startsWith('$')) cash = '$' + cash;
+        $('sSave').disabled = true;
+        const r = await sb.rpc('dues_points_set_info', { p_due: $('sDue').value || null, p_info: { cashapp: cash, meetings, announce: $('sAnn').value.trim() } });
+        if (r.error || !r.data || !r.data.ok) { toast('Could not save' + (r.error ? ': ' + r.error.message : '')); $('sSave').disabled = false; return; }
+        const s2 = await sb.from('dues_settings').select('*').maybeSingle(); if (!s2.error && s2.data) settings = s2.data;
+        toast('Saved ✓ Students see it now'); pointsPanel();
+      };
+    }
+
+    // ---- SNA events with QR check-in ----
+    let pEvents = [];
+    async function loadEvents() { const r = await sb.from('dues_events').select('*').order('on_date', { ascending: false }); if (!r.error) pEvents = r.data || []; }
+    async function eventsPanel() {
+      await loadEvents();
+      const acts = actsList(), T = cur();
+      open('<h2>📍 Events & QR check-in</h2><p class="helper">Make an event, then post or show its QR code. Students scan it when they arrive and again when they leave. Their times and points go straight onto their record — no approval needed. Check-in only works on the event\'s date while it\'s open.</p>' +
+        '<div class="card" style="margin:8px 0"><b>➕ New event</b><select id="evAct" style="width:100%;margin-top:6px">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
+        '<div id="evOther" style="display:' + (acts.length ? 'none' : 'grid') + ';grid-template-columns:2fr 1fr;gap:6px;margin-top:6px"><input id="evName" placeholder="Event name"><input id="evRate" inputmode="decimal" value="0.1" aria-label="Points per hour"></div>' +
+        '<label>Date<input id="evDate" type="date" value="' + today() + '"></label><div class="actions"><button type="button" class="btn small" id="evMake">Make event & QR code</button></div></div>' +
+        (pEvents.length ? pEvents.map(e => { const ins = pLog.filter(l => l.event_id === e.id), here = ins.filter(l => !l.time_out);
+          return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(e.name) + '</b><span class="tag ' + (e.open ? 'paid' : 'grad') + '">' + (e.open ? 'Open' : 'Closed') + '</span></div><small class="helper" style="margin:0">' + esc(fmtDate(e.on_date)) + ' · ' + Number(e.rate) + ' pt/hr · ' + ins.length + ' checked in' + (here.length ? ' · ' + here.length + ' still here' : '') + '</small>' +
+            '<div class="actions"><button type="button" class="btn small" data-evqr="' + e.id + '">🔳 QR code</button><button type="button" class="btn ghost small" data-evlist="' + e.id + '">👥 Who came</button><button type="button" class="btn ghost small" data-evtog="' + e.id + '">' + (e.open ? 'Close check-in' : 'Reopen') + '</button></div></div>'; }).join('') : '<p class="helper">No events yet.</p>') +
+        '<div class="actions"><button type="button" class="btn ghost" id="evX">Back</button></div>');
+      $('evX').onclick = () => pointsPanel();
+      $('evAct').onchange = () => { $('evOther').style.display = $('evAct').value === '' ? 'grid' : 'none'; };
+      $('evMake').onclick = async () => {
+        const a = $('evAct').value ? acts.find(x => x.name === $('evAct').value) : { name: $('evName').value.trim(), rate: Number($('evRate').value) };
+        if (!a || !a.name || !(a.rate > 0) || !$('evDate').value) { toast('Pick the activity, points per hour and date'); return; }
+        const r = await sb.from('dues_events').insert({ owner: user.id, name: a.name, rate: a.rate, on_date: $('evDate').value }).select().single();
+        if (fail(r)) return; pEvents.unshift(r.data); eventQr(r.data);
+      };
+      document.querySelectorAll('[data-evqr]').forEach(b => b.onclick = () => eventQr(pEvents.find(e => e.id === b.dataset.evqr)));
+      document.querySelectorAll('[data-evlist]').forEach(b => b.onclick = () => eventList(pEvents.find(e => e.id === b.dataset.evlist)));
+      document.querySelectorAll('[data-evtog]').forEach(b => b.onclick = async () => { const e = pEvents.find(x => x.id === b.dataset.evtog); if (fail(await sb.from('dues_events').update({ open: !e.open }).eq('id', e.id))) return; toast(e.open ? 'Check-in closed' : 'Check-in reopened'); eventsPanel(); });
+    }
+    function eventQr(e) {
+      const link = location.href.split('#')[0].replace(/[^/]*$/, '') + 'checkin.html?e=' + e.token;
+      open('<h2>🔳 ' + esc(e.name) + '</h2><p class="helper">' + esc(fmtDate(e.on_date)) + ' · ' + Number(e.rate) + ' pt/hr. Show this on a screen or print it. Students scan when they arrive and again when they leave.</p><div style="display:flex;justify-content:center">' + qrSvg(link, 260) + '</div>' +
+        '<div class="linkbox" style="margin-top:10px">' + esc(link) + '</div><div class="actions"><button type="button" class="btn small" id="eqPrint">🖨 Print sign</button><button type="button" class="btn ghost small" id="eqCopy">Copy link</button><button type="button" class="btn ghost small" id="eqX">Back</button></div>');
+      $('eqCopy').onclick = () => copy(link, 'Check-in link copied ✓');
+      $('eqX').onclick = () => eventsPanel();
+      $('eqPrint').onclick = () => popup(PAGE(e.name + ' check-in', '<div class="hdr" style="text-align:center"><h1 style="font-size:2.6rem">ATU <span>SNA</span></h1><div style="font-size:1.5rem;font-weight:700">' + esc(e.name) + '</div><div>' + esc(fmtDate(e.on_date)) + ' · ' + Number(e.rate) + ' point per hour</div></div><main style="text-align:center"><h2 style="border:0;font-size:2rem;color:#1c2a22">📍 Scan to check in — and again when you leave</h2><div style="display:flex;justify-content:center;margin:10px 0">' + qrSvg(link, 420) + '</div><p style="font-size:1.25rem">Sign in with your ATU email. Your hours and SNA points are added automatically when you check out.</p><p class="sub">Remember: SNA dues must be paid to receive SNA points.</p><button onclick="print()">🖨 Print</button></main>'));
+    }
+    function eventList(e) {
+      const ins = pLog.filter(l => l.event_id === e.id).sort((a, b) => a.name.localeCompare(b.name));
+      open('<h2>👥 ' + esc(e.name) + '</h2><p class="helper">' + esc(fmtDate(e.on_date)) + ' · ' + ins.length + ' checked in. For anyone who forgot to check out, type the time they left and save.</p>' +
+        (ins.length ? ins.map(l => '<div class="pay"><span><b>' + esc(l.name) + '</b> <small class="helper">L' + esc(l.lvl) + '</small><br><small class="helper" style="margin:0">In ' + ampm(l.time_in) + (l.time_out ? ' · out ' + ampm(l.time_out) + ' · ' + Number(l.hours) + ' hr = ' + Math.round(l.hours * l.rate * 100) / 100 + ' pts' : ' · still checked in') + '</small></span>' + (l.time_out ? '<span class="tag paid">Done</span>' : '<span style="white-space:nowrap"><input type="time" data-eo="' + l.id + '" style="width:auto"> <button type="button" class="btn small" data-eos="' + l.id + '">Save</button></span>') + '</div>').join('') : '<p class="helper">No one has checked in yet.</p>') +
+        '<div class="actions"><button type="button" class="btn ghost" id="elX">Back</button></div>');
+      $('elX').onclick = () => eventsPanel();
+      document.querySelectorAll('[data-eos]').forEach(b => b.onclick = async () => {
+        const l = pLog.find(x => x.id === b.dataset.eos), out = document.querySelector('[data-eo="' + l.id + '"]').value, h = hrsBetween(l.time_in, out);
+        if (!h) { toast('The time they left has to be after ' + ampm(l.time_in)); return; }
+        if (fail(await sb.from('dues_points_log').update({ time_out: out, hours: h, decided_by: 'Dr. Escobar' }).eq('id', l.id))) return;
+        const d = await sb.rpc('dues_points_owner_decide', { p_id: l.id, p_status: 'approved', p_note: '' }); if (d.error) { toast('Could not save'); return; }
+        await loadPts(); toast('Saved ✓ ' + h + ' hr'); eventList(e);
+      });
+    }
+
+    // ---- Email reminders (opens your email with students in BCC) ----
+    function emailReminders() {
+      const T = cur(), hub = location.href.split('#')[0].replace(/[^/]*$/, '') + 'students.html?t=' + settings.student_token, i = settings.sna_info || {};
+      const due = settings.pt_due ? new Date(settings.pt_due).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Chicago' }) + ' by midnight (Central)' : 'the due date';
+      const act = members.filter(m => m.active && m.lvl >= 0), mail = m => /@/.test(m.email || '') ? m.email.trim() : '';
+      const done = m => pFinal.some(f => f.member_id === m.id && f.term_key === T && (f.status === 'pending' || f.status === 'approved'));
+      const groups = [
+        { k: 'dues', t: '💵 Dues not paid', xs: act.filter(m => !(m.paid_through >= T)), subj: 'Reminder: SNA dues due ' + due.replace(/ by.*/, ''),
+          body: 'Hi SNA members,\n\nThis is a friendly reminder that SNA dues for ' + termName(T) + ' are due ' + due + '. Dues are $' + (Number(settings.amount) || 5) + ' a semester. Cash App is the easiest way to pay: ' + (i.cashapp || '$atunursing') + '. Just put your name and level in the note.\n\nRemember, you have to pay your dues to receive SNA points. Already paid with a paper receipt or Cash App? Upload it in the SNA app so I can mark you paid:\n' + hub + '\n\nThank you!\nDr. Escobar' },
+        { k: 'fin', t: '📝 Haven\'t finalized SNA points', xs: act.filter(m => !done(m)), subj: 'Reminder: Finalize your SNA points by ' + due.replace(/ by.*/, ''),
+          body: 'Hi SNA members,\n\nSNA points, dues and donations for ' + termName(T) + ' are due ' + due + '. Log your activities and donations in the SNA app, then tap "Finalize my points" to send them to me. After the due date, submissions close.\n\n' + hub + '\n\nThank you!\nDr. Escobar' }
+      ];
+      open('<h2>📧 Email reminders</h2><p class="helper">Opens a ready-to-send email in your mail app with students in BCC (they can\'t see each other). Students without an email on file are listed so you can reach them another way.</p>' +
+        groups.map(g => { const em = g.xs.map(mail).filter(Boolean), no = g.xs.filter(m => !mail(m));
+          return '<div class="card" style="margin:8px 0"><b>' + g.t + ' · ' + g.xs.length + '</b><br><small class="helper" style="margin:0">' + em.length + ' with email' + (no.length ? ' · ' + no.length + ' without: ' + esc(no.slice(0, 8).map(m => m.name).join('; ')) + (no.length > 8 ? '…' : '') : '') + '</small>' +
+            '<div class="actions"><button type="button" class="btn small" data-mo="' + g.k + '"' + (em.length ? '' : ' disabled') + '>✉️ Open email</button><button type="button" class="btn ghost small" data-mc="' + g.k + '"' + (em.length ? '' : ' disabled') + '>Copy emails</button><button type="button" class="btn ghost small" data-mt="' + g.k + '">Copy message</button></div></div>'; }).join('') +
+        '<div class="actions"><button type="button" class="btn ghost" id="mrX">Back</button></div>');
+      $('mrX').onclick = () => pointsPanel();
+      const G = k => groups.find(g => g.k === k), emails = g => g.xs.map(mail).filter(Boolean);
+      document.querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const g = G(b.dataset.mo); location.href = 'mailto:sescobar@atu.edu?bcc=' + encodeURIComponent(emails(g).join(',')) + '&subject=' + encodeURIComponent(g.subj) + '&body=' + encodeURIComponent(g.body); });
+      document.querySelectorAll('[data-mc]').forEach(b => b.onclick = () => copy(emails(G(b.dataset.mc)).join('; '), 'Emails copied ✓'));
+      document.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => { const g = G(b.dataset.mt); copy(g.subj + '\n\n' + g.body, 'Message copied ✓'); });
+    }
+
     const apName = id => (approvers.find(a => a.id === id) || {}).name || '—';
     function pointsPanel() {
       const T = cur(), log = pLog.filter(l => l.term_key === T), fins = pFinal.filter(f => f.term_key === T);
       const finWait = fins.filter(f => f.status === 'pending'), finDone = fins.filter(f => f.status !== 'pending');
-      const recWait = pRec.filter(r => r.status === 'pending'), atFac = log.filter(l => l.status === 'pending'), noMatch = log.filter(l => !l.member_id);
+      const recWait = pRec.filter(r => r.status === 'pending'), atFac = log.filter(l => l.status === 'pending' && l.source !== 'checkin'), noMatch = log.filter(l => !l.member_id);
       const itemsOf = f => log.filter(l => l.email === f.email);
       const paid = id => { const m = members.find(x => x.id === id); return m && m.paid_through >= T; };
       const itemLine = (l, btns) => '<div class="pay"><span><b>' + esc(PK[l.kind]) + '</b>' + (l.what ? ' · ' + esc(l.what) : '') + (pDetail(l) ? ' · ' + esc(pDetail(l)) : '') + ((l.files || []).length ? ' <button type="button" class="btn ghost small" data-pf="' + l.id + '">📎 ' + l.files.length + '</button>' : '') + '<br><small class="helper" style="margin:0">' + [l.on_date ? fmtDate(l.on_date) : '', l.proof ? 'Proof: ' + l.proof : '', (l.status === 'pending' ? 'waiting on ' : l.status === 'approved' ? '✓ ' : '✗ ') + (l.decided_by || apName(l.approver_id)), l.note ? '“' + l.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</small></span>' + (btns || '') + '</div>';
       const stuLink = location.href.split('#')[0].replace(/[^/]*$/, '') + 'points.html?t=' + settings.student_token;
       const apLink = a => location.href.split('#')[0].replace(/[^/]*$/, '') + 'approve.html?f=' + a.token;
       open('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
-        '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button></div>' +
+        '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button><button type="button" class="btn" id="pEvents">📍 Events & QR check-in</button></div>' +
+        '<div class="actions"><button type="button" class="btn ghost small" id="pReport">📊 Level report</button><button type="button" class="btn ghost small" id="pMail">📧 Email reminders</button><button type="button" class="btn ghost small" id="pSet">⚙️ Dates, meetings & announcement</button></div>' +
+        '<p class="helper" style="margin:2px 0 0">📅 Due ' + (settings.pt_due ? esc(new Date(settings.pt_due).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/Chicago' })) + ' by midnight' : 'date not set') + ((settings.sna_info || {}).announce ? ' · 📣 announcement on' : '') + '</p>' +
         (recWait.length ? '<h3 style="margin:14px 0 4px">💵 Dues receipts to check (' + recWait.length + ')</h3>' + recWait.map(rc => { const m = members.find(x => x.id === rc.member_id);
           return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(rc.name) + ' <small class="helper">L' + esc(rc.lvl) + '</small></b><span class="tag ' + (m ? (m.paid_through >= T ? 'paid' : 'unpaid') : 'grad') + '">' + (m ? (m.paid_through >= T ? 'Already paid' : 'Unpaid') : 'Not on list') + '</span></div>' +
             '<p class="helper" style="margin:4px 0">' + esc(rc.method) + ' · ' + esc(rc.email) + ' · sent ' + esc(fmtDate(rc.created_at.slice(0, 10))) + (rc.note ? '<br>“' + esc(rc.note) + '”' : '') + '</p>' +
@@ -762,6 +887,10 @@
       document.querySelectorAll('.aX').forEach(b => b.onclick = () => b.parentNode.remove());
       $('actMore').onclick = () => { const d = document.querySelector('.actRow').cloneNode(true); d.querySelector('.aN').value = ''; d.querySelector('.aR').value = '0.1'; d.querySelector('.aX').onclick = () => d.remove(); $('actRows').appendChild(d); d.querySelector('.aN').focus(); };
       $('pSheet').onclick = () => sheetUpload();
+      $('pEvents').onclick = () => eventsPanel();
+      $('pReport').onclick = () => levelReport();
+      $('pMail').onclick = () => emailReminders();
+      $('pSet').onclick = () => ptsSettings();
       $('actSave').onclick = async () => { const list = [...document.querySelectorAll('.actRow')].map(r => ({ name: r.querySelector('.aN').value.trim(), rate: Math.round(Number(r.querySelector('.aR').value) * 1000) / 1000 })).filter(a => a.name && a.rate > 0 && a.rate <= 2).slice(0, 60); if (fail(await sb.from('dues_settings').update({ pt_activities: list }).eq('owner', user.id))) return; settings.pt_activities = list; toast('Activities list saved ✓'); pointsPanel(); };
       document.querySelectorAll('[data-pf]').forEach(b => b.onclick = e => { e.stopPropagation(); openFiles((pLog.find(l => l.id === b.dataset.pf) || {}).files || []); });
       document.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => openFiles((pRec.find(r => r.id === b.dataset.rf) || {}).files || []));
