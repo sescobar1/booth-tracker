@@ -555,11 +555,11 @@
 
     // ---- SNA points: students log items → faculty approve each → student finalizes → Dr. Escobar approves the total ----
     const PK = { officer: 'Officer / committee chair', recognition: 'Recognition Ceremony', activity: 'SNA activity', outside: 'Volunteering outside SNA', blood: 'Blood donation', plasma: 'Plasma donation', items: 'Item donation' };
-    const pDetail = x => x.kind === 'items' ? money(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : Number(x.hours) + ' hr';
+    const pDetail = x => x.kind === 'items' ? money(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : (x.time_in ? ampm(x.time_in) + '–' + ampm(x.time_out) + ' · ' : '') + Number(x.hours) + ' hr' + (x.kind === 'activity' ? ' × ' + Number(x.rate || 0.1) : '');
     // The points form's math: rates, caps, 2 max a semester.
     function pCalc(items) {
       const ok = items.filter(x => x.status === 'approved'), sum = (k, f) => ok.filter(x => x.kind === k).reduce((t, x) => t + Number(x[f] || 0), 0);
-      const raw = (ok.some(x => x.kind === 'officer') ? 1 : 0) + 0.2 * sum('recognition', 'hours') + 0.1 * sum('activity', 'hours') + Math.min(0.3, 0.1 * sum('outside', 'hours')) + 0.5 * (sum('blood', 'qty') + sum('plasma', 'qty')) + Math.min(1, 0.1 * Math.floor(sum('items', 'amount') / 10));
+      const raw = (ok.some(x => x.kind === 'officer') ? 1 : 0) + 0.2 * sum('recognition', 'hours') + ok.filter(x => x.kind === 'activity').reduce((t, x) => t + Number(x.hours || 0) * Number(x.rate || 0.1), 0) + Math.min(0.3, 0.1 * sum('outside', 'hours')) + 0.5 * (sum('blood', 'qty') + sum('plasma', 'qty')) + Math.min(1, 0.1 * Math.floor(sum('items', 'amount') / 10));
       return Math.min(2, Math.round(raw * 100) / 100);
     }
     async function loadPts() {
@@ -604,6 +604,126 @@
       toast('✓ ' + firstName(m.name) + ' marked paid for ' + termName(T));
       return true;
     }
+    // ---- SNA activities (name + points per hour) and sign-in sheets ----
+    const actsList = () => (settings.pt_activities || []).map(a => typeof a === 'string' ? { name: a, rate: 0.1 } : a).filter(a => a && a.name);
+    const hhmm = t => { const m = String(t || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i); if (!m) return ''; let h = Number(m[1]); const mi = Number(m[2] || 0); if (m[3]) { const pm = /p/i.test(m[3]); if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; } return h < 24 && mi < 60 ? String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0') : ''; };
+    const hrsBetween = (a, b) => { if (!a || !b) return 0; const [h1, m1] = a.split(':').map(Number), [h2, m2] = b.split(':').map(Number), d = h2 * 60 + m2 - (h1 * 60 + m1); return d > 0 ? Math.round(d / 60 * 100) / 100 : 0; };
+    const ampm = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
+    const toB64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+    async function photoJpeg(file) {
+      try {
+        const bmp = await createImageBitmap(file), k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+        const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.88));
+      } catch (e) { return null; }
+    }
+    async function docxLines(file) {
+      await loadScript('vendor/jszip.min.js');
+      const zip = await JSZip.loadAsync(await file.arrayBuffer()), xml = new DOMParser().parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml');
+      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', text = el => [...el.getElementsByTagNameNS(W, 't')].map(t => t.textContent).join('').trim();
+      const rows = [...xml.getElementsByTagNameNS(W, 'tr')].map(tr => [...tr.getElementsByTagNameNS(W, 'tc')].map(text).join(' | '));
+      const paras = [...xml.getElementsByTagNameNS(W, 'p')].map(text).filter(Boolean);
+      return rows.length ? rows.filter(r => r.replace(/[|\s]/g, '')) : paras;
+    }
+    // Without the reading key: pull names and times out of PDF/Word text lines.
+    function sheetFromLines(lines) {
+      const pool = members.filter(m => m.active);
+      return lines.map(l => { const m = guessStudent(l, pool); if (!m) return null; const ts = (l.match(/\b\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?/gi) || []).map(hhmm).filter(Boolean); return { name: l, member: m, time_in: ts[0] || '', time_out: ts[1] || '' }; }).filter(Boolean);
+    }
+    function sheetUpload() {
+      const acts = actsList();
+      open('<h2>📋 Upload a sign-in sheet</h2><p class="helper">A photo, PDF or Word file of an SNA activity sign-in sheet. The app reads each name and the times they arrived and left. You check the list, then the points go straight onto each student\'s record — no faculty approval needed.</p>' +
+        (acts.length ? '' : '<p class="helper" style="color:var(--red)">Add your SNA activities (with points per hour) first, in SNA points → SNA activities.</p>') +
+        '<label>Activity</label><select id="shAct" style="width:100%">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
+        '<div class="grid2" id="shOther" hidden style="display:none"><label>Activity name<input id="shName"></label><label>Points per hour<input id="shRate" inputmode="decimal" value="0.1"></label></div>' +
+        '<label>Date<input id="shDate" type="date" value="' + today() + '"></label>' +
+        '<label>Sign-in sheet (photo, PDF or Word)</label><input id="shFile" type="file" accept="image/*,application/pdf,.pdf,.docx,.doc">' +
+        '<p class="helper" id="shMsg"></p><div class="actions"><button type="button" class="btn" id="shRead">Read the sheet</button><button type="button" class="btn ghost" id="shX">Cancel</button></div>');
+      $('shX').onclick = () => pointsPanel();
+      $('shAct').onchange = () => { const o = $('shAct').value === ''; $('shOther').hidden = !o; $('shOther').style.display = o ? 'grid' : 'none'; };
+      if (!acts.length) $('shAct').onchange();
+      $('shRead').onclick = async () => {
+        const file = $('shFile').files[0]; if (!file) { $('shMsg').textContent = 'Choose the sign-in sheet file.'; return; }
+        const act = $('shAct').value ? acts.find(a => a.name === $('shAct').value) : { name: $('shName').value.trim(), rate: Number($('shRate').value) };
+        if (!act || !act.name || !(act.rate > 0)) { $('shMsg').textContent = 'Pick the activity (and its points per hour).'; return; }
+        const ext = file.name.split('.').pop().toLowerCase(), isPdf = file.type === 'application/pdf' || ext === 'pdf', isDocx = ext === 'docx', isImg = /^image\//.test(file.type) || /^(jpe?g|png|heic|heif|webp|gif)$/.test(ext);
+        if (ext === 'doc') { $('shMsg').textContent = 'That\'s an older Word file (.doc). Open it in Word and save it as .docx or PDF, or take a photo of it.'; return; }
+        if (!isPdf && !isDocx && !isImg) { $('shMsg').textContent = 'Use a photo, PDF or Word (.docx) file.'; return; }
+        $('shRead').disabled = true; $('shMsg').textContent = 'Saving the sheet…';
+        try {
+          // keep the sheet as proof
+          const keep = isImg ? (await photoJpeg(file)) || file : file;
+          const path = user.id + '/' + cur() + '/sheet-' + crypto.randomUUID() + '.' + (isImg ? 'jpg' : isPdf ? 'pdf' : 'docx');
+          const up = await sb.storage.from('sna-proof').upload(path, keep, { contentType: isImg ? 'image/jpeg' : isPdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+          if (up.error) throw new Error('Could not save the sheet: ' + up.error.message);
+          $('shMsg').textContent = 'Reading names and times… (this can take up to a minute)';
+          let lines = null, body = { activities: acts.map(a => a.name) };
+          if (isImg) body.files = [{ kind: 'image', data: await toB64(keep) }];
+          else if (isPdf) body.files = [{ kind: 'pdf', data: await toB64(file) }];
+          else { lines = await docxLines(file); body.text = lines.join('\n'); }
+          let rows = [], note = '';
+          const r = await sb.functions.invoke('sna-signin-read', { body }).catch(e => ({ error: e }));
+          const sheet = r && r.data && r.data.sheet;
+          if (sheet) {
+            const pool = members.filter(m => m.active);
+            rows = (sheet.rows || []).map(x => ({ name: x.name, member: guessStudent(x.name, pool), time_in: hhmm(x.time_in), time_out: hhmm(x.time_out) }));
+            if (sheet.date && /^\d{4}-\d{2}-\d{2}$/.test(sheet.date) && !$('shDate').dataset.touched) $('shDate').value = sheet.date;
+          } else {
+            const why = r && r.data && r.data.error;
+            note = why === 'no-key' ? 'Automatic reading isn\'t turned on (it needs the same reading key as your recipe reader). ' : why ? why + ' ' : 'Couldn\'t read it automatically. ';
+            if (isPdf) lines = await readPdfLines(file);
+            rows = lines ? sheetFromLines(lines) : [];
+            note += rows.length ? 'I matched these from the file\'s text — check them.' : 'Add the students by hand below.';
+          }
+          sheetReview({ act, date: $('shDate').value, path, rows, note });
+        } catch (e) { $('shMsg').textContent = e.message || 'Something went wrong.'; $('shRead').disabled = false; }
+      };
+      $('shDate').oninput = () => { $('shDate').dataset.touched = '1'; };
+    }
+    function sheetReview(sh) {
+      const pool = members.filter(m => m.active).sort((a, b) => a.name.localeCompare(b.name));
+      const T = cur();
+      const dupOf = m => m && pLog.find(l => l.member_id === m.id && l.term_key === T && l.kind === 'activity' && l.source === 'sheet' && l.what.toLowerCase() === sh.act.name.toLowerCase() && l.on_date === sh.date && l.status !== 'denied');
+      const rows = sh.rows.map(r => ({ ...r, on: !!r.member && !dupOf(r.member) }));
+      const draw1 = () => {
+        const ok = rows.filter(r => r.on && r.member && hrsBetween(r.time_in, r.time_out) > 0);
+        open('<h2>📋 Check the sign-in sheet</h2><p class="helper"><b>' + esc(sh.act.name) + '</b> · ' + Number(sh.act.rate) + ' pt/hr · ' + esc(fmtDate(sh.date)) + '<br>' + (sh.note ? esc(sh.note) + '<br>' : '') + 'Check each name and time. Unchecked rows are skipped. Points still follow the 2-per-level limit.</p>' +
+          '<div class="actions"><button type="button" class="btn ghost small" id="shView">📎 See the sheet</button></div>' +
+          rows.map((r, i) => { const h = hrsBetween(r.time_in, r.time_out), dup = dupOf(r.member);
+            return '<div class="card" style="margin:8px 0;padding:10px;' + (r.on ? '' : 'opacity:.6') + '"><label style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" data-on="' + i + '"' + (r.on ? ' checked' : '') + ' style="width:auto"> <small class="helper" style="margin:0">On sheet: “' + esc(r.name || '—') + '”</small></label>' +
+              '<select data-m="' + i + '" style="width:100%;margin-top:6px"><option value="">Pick the student…</option>' + pool.map(m => '<option value="' + m.id + '"' + (r.member && r.member.id === m.id ? ' selected' : '') + '>' + esc(m.name) + ' (L' + m.lvl + ')</option>').join('') + '</select>' +
+              '<div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px"><label style="margin:0">Arrived<input type="time" data-in="' + i + '" value="' + esc(r.time_in) + '"></label><label style="margin:0">Left<input type="time" data-out="' + i + '" value="' + esc(r.time_out) + '"></label></div>' +
+              '<small class="helper" style="margin:4px 0 0;display:block">' + (h ? h + ' hr × ' + Number(sh.act.rate) + ' = <b>' + Math.round(h * sh.act.rate * 100) / 100 + ' points</b>' : '<span style="color:var(--red)">Add the times</span>') + (dup ? ' · <span style="color:var(--red)">already added from a sheet for this date</span>' : '') + (r.member && !(r.member.paid_through >= T) ? ' · <span style="color:var(--red)">dues not paid</span>' : '') + '</small></div>'; }).join('') +
+          '<div class="actions"><button type="button" class="btn ghost small" id="shAdd">➕ Add a student</button></div>' +
+          '<div class="actions"><button type="button" class="btn" id="shSave"' + (ok.length ? '' : ' disabled') + '>✓ Add points for ' + ok.length + ' student' + (ok.length === 1 ? '' : 's') + '</button><button type="button" class="btn ghost" id="shX">Cancel</button></div>');
+        document.querySelectorAll('[data-on]').forEach(b => b.onchange = () => { rows[b.dataset.on].on = b.checked; draw1(); });
+        document.querySelectorAll('[data-m]').forEach(b => b.onchange = () => { const r = rows[b.dataset.m]; r.member = pool.find(m => m.id === b.value) || null; r.on = !!r.member; draw1(); });
+        document.querySelectorAll('[data-in]').forEach(b => b.onchange = () => { rows[b.dataset.in].time_in = b.value; draw1(); });
+        document.querySelectorAll('[data-out]').forEach(b => b.onchange = () => { rows[b.dataset.out].time_out = b.value; draw1(); });
+        $('shAdd').onclick = () => { const last = rows[rows.length - 1] || {}; rows.push({ name: '', member: null, time_in: last.time_in || '', time_out: last.time_out || '', on: false }); draw1(); };
+        $('shView').onclick = () => openFiles([sh.path]);
+        $('shX').onclick = () => pointsPanel();
+        $('shSave').onclick = async () => {
+          $('shSave').disabled = true; let n = 0;
+          const now = new Date().toISOString();
+          for (const r of ok) {
+            const m = r.member, h = hrsBetween(r.time_in, r.time_out);
+            const ins = await sb.from('dues_points_log').insert({ owner: user.id, member_id: m.id, name: m.name, email: String(m.email || '').toLowerCase(), lvl: m.lvl, term_key: T, kind: 'activity', what: sh.act.name, on_date: sh.date, hours: h, rate: sh.act.rate, time_in: r.time_in, time_out: r.time_out, files: [sh.path], source: 'sheet', status: 'pending', notified: true, proof: 'Sign-in sheet' }).select().single();
+            if (fail(ins)) break;
+            const d = await sb.rpc('dues_points_owner_decide', { p_id: ins.data.id, p_status: 'approved', p_note: '' });
+            if (d.error) { toast('Could not save: ' + d.error.message); break; }
+            // the student's own entry for the same activity and day is now covered by the sheet
+            const mine = pLog.filter(l => l.member_id === m.id && l.term_key === T && l.kind === 'activity' && l.source !== 'sheet' && l.status === 'pending' && l.what.toLowerCase() === sh.act.name.toLowerCase() && (!l.on_date || l.on_date === sh.date));
+            for (const l of mine) await sb.rpc('dues_points_owner_decide', { p_id: l.id, p_status: 'denied', p_note: 'Already added from the sign-in sheet' });
+            n++;
+          }
+          toast('✓ Added ' + sh.act.name + ' points for ' + n + ' student' + (n === 1 ? '' : 's'));
+          refreshPts();
+        };
+      };
+      draw1();
+    }
+
     const apName = id => (approvers.find(a => a.id === id) || {}).name || '—';
     function pointsPanel() {
       const T = cur(), log = pLog.filter(l => l.term_key === T), fins = pFinal.filter(f => f.term_key === T);
@@ -615,6 +735,7 @@
       const stuLink = location.href.split('#')[0].replace(/[^/]*$/, '') + 'points.html?t=' + settings.student_token;
       const apLink = a => location.href.split('#')[0].replace(/[^/]*$/, '') + 'approve.html?f=' + a.token;
       open('<h2>📝 SNA points · ' + termName(T) + '</h2><p class="helper">Students add activities and donations, the faculty member they pick approves each one, then the student finalizes. When you approve a final total, it\'s added to that level\'s cords points (2 max a level).</p>' +
+        '<div class="actions"><button type="button" class="btn" id="pSheet">📋 Upload a sign-in sheet</button></div>' +
         (recWait.length ? '<h3 style="margin:14px 0 4px">💵 Dues receipts to check (' + recWait.length + ')</h3>' + recWait.map(rc => { const m = members.find(x => x.id === rc.member_id);
           return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(rc.name) + ' <small class="helper">L' + esc(rc.lvl) + '</small></b><span class="tag ' + (m ? (m.paid_through >= T ? 'paid' : 'unpaid') : 'grad') + '">' + (m ? (m.paid_through >= T ? 'Already paid' : 'Unpaid') : 'Not on list') + '</span></div>' +
             '<p class="helper" style="margin:4px 0">' + esc(rc.method) + ' · ' + esc(rc.email) + ' · sent ' + esc(fmtDate(rc.created_at.slice(0, 10))) + (rc.note ? '<br>“' + esc(rc.note) + '”' : '') + '</p>' +
@@ -631,12 +752,17 @@
         '<details style="margin-top:10px"><summary><b>Faculty who approve (' + approvers.filter(a => a.active).length + ')</b></summary><p class="helper">Students pick one of these. Each gets an email with their own private approval link when a student sends them something.</p>' +
           approvers.filter(a => a.active).map(a => '<div class="pay"><span><b>' + esc(a.name) + '</b><br><small class="helper" style="margin:0">' + esc(a.email) + '</small></span><span style="white-space:nowrap"><button type="button" class="btn ghost small" data-acopy="' + a.id + '">Copy link</button> <button type="button" class="btn ghost small" data-aoff="' + a.id + '" aria-label="Remove">✕</button></span></div>').join('') +
           '<div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px"><input id="apN" placeholder="Name (Dr. Smith)"><input id="apE" type="email" placeholder="email@atu.edu"></div><div class="actions"><button type="button" class="btn small" id="apAdd">➕ Add faculty</button></div></details>' +
-        '<details style="margin-top:10px"><summary><b>SNA activities list (' + (settings.pt_activities || []).length + ')</b></summary><p class="helper">Students pick from this list when they check “SNA activity worked.” One per line. They can still type something else.</p><textarea id="actList" rows="6" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)" placeholder="Health fair&#10;Snack closet&#10;Blood drive table">' + esc((settings.pt_activities || []).join('\n')) + '</textarea><div class="actions"><button type="button" class="btn small" id="actSave">Save list</button></div></details>' +
+        '<details style="margin-top:10px"' + (actsList().length ? '' : ' open') + '><summary><b>SNA activities & points per hour (' + actsList().length + ')</b></summary><p class="helper">Students pick from this list when they check “SNA activity worked,” then enter when they arrived and left. Points = hours × points per hour. Anything not on the list counts 0.1 per hour.</p>' +
+          '<div id="actRows">' + actsList().concat([{ name: '', rate: 0.1 }]).map((a, i) => '<div class="grid2 actRow" style="display:grid;grid-template-columns:2fr 1fr auto;gap:6px;margin:6px 0;align-items:center"><input class="aN" placeholder="Activity name" value="' + esc(a.name) + '"><input class="aR" inputmode="decimal" placeholder="pt/hr" value="' + (a.name ? Number(a.rate) : '0.1') + '" aria-label="Points per hour"><button type="button" class="btn ghost small aX" aria-label="Remove">✕</button></div>').join('') + '</div>' +
+          '<div class="actions"><button type="button" class="btn ghost small" id="actMore">➕ Another</button><button type="button" class="btn small" id="actSave">Save activities</button></div></details>' +
         '<details style="margin-top:10px"><summary><b>Student link</b></summary><p class="helper">The student page already has a “My SNA points” button. This goes straight to it.</p><div class="linkbox">' + esc(stuLink) + '</div><div class="actions"><button type="button" class="btn small" id="pLinkC">Copy link</button></div></details>' +
         '<div class="actions"><button type="button" class="btn ghost" id="pX">Close</button></div>');
       $('pX').onclick = close;
       $('pLinkC').onclick = () => copy(stuLink, 'Points link copied ✓');
-      $('actSave').onclick = async () => { const list = $('actList').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 60); if (fail(await sb.from('dues_settings').update({ pt_activities: list }).eq('owner', user.id))) return; settings.pt_activities = list; toast('Activities list saved ✓'); pointsPanel(); };
+      document.querySelectorAll('.aX').forEach(b => b.onclick = () => b.parentNode.remove());
+      $('actMore').onclick = () => { const d = document.querySelector('.actRow').cloneNode(true); d.querySelector('.aN').value = ''; d.querySelector('.aR').value = '0.1'; d.querySelector('.aX').onclick = () => d.remove(); $('actRows').appendChild(d); d.querySelector('.aN').focus(); };
+      $('pSheet').onclick = () => sheetUpload();
+      $('actSave').onclick = async () => { const list = [...document.querySelectorAll('.actRow')].map(r => ({ name: r.querySelector('.aN').value.trim(), rate: Math.round(Number(r.querySelector('.aR').value) * 1000) / 1000 })).filter(a => a.name && a.rate > 0 && a.rate <= 2).slice(0, 60); if (fail(await sb.from('dues_settings').update({ pt_activities: list }).eq('owner', user.id))) return; settings.pt_activities = list; toast('Activities list saved ✓'); pointsPanel(); };
       document.querySelectorAll('[data-pf]').forEach(b => b.onclick = e => { e.stopPropagation(); openFiles((pLog.find(l => l.id === b.dataset.pf) || {}).files || []); });
       document.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => openFiles((pRec.find(r => r.id === b.dataset.rf) || {}).files || []));
       document.querySelectorAll('[data-rok]').forEach(b => b.onclick = async () => { const rc = pRec.find(r => r.id === b.dataset.rok); b.disabled = true; if (await verifyReceipt(rc)) refreshPts(); else b.disabled = false; });

@@ -45,8 +45,9 @@
     const ft = new URLSearchParams(location.search).get('f') || '';
     const rpc = (fn, body) => fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
     const KIND = { officer: 'Officer / committee chair', recognition: 'Worked Recognition Ceremony', activity: 'SNA activity', outside: 'Volunteering outside SNA', blood: 'Blood donation', plasma: 'Plasma donation', items: 'Item donation' };
-    const RATE = { officer: '1 point', recognition: '0.2 pt/hr', activity: '0.1 pt/hr', outside: '0.1 pt/hr, max 0.3', blood: '0.5 pt each', plasma: '0.5 pt each', items: '0.1 pt per $10, max 1' };
-    const detail = x => x.kind === 'items' ? '$' + Number(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : Number(x.hours) + ' hours';
+    const RATE = { officer: '1 point', recognition: '0.2 pt/hr', activity: 'set per activity', outside: '0.1 pt/hr, max 0.3', blood: '0.5 pt each', plasma: '0.5 pt each', items: '0.1 pt per $10, max 1' };
+    const detail = x => x.kind === 'items' ? '$' + Number(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : (x.time_in ? clock(x.time_in) + '–' + clock(x.time_out) + ' = ' : '') + Number(x.hours) + ' hours' + (x.kind === 'activity' ? ' × ' + Number(x.rate || 0.1) + ' pt/hr' : '');
+    const clock = t => { const [h, m] = String(t).split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
     const day = d => d ? new Date(d + (d.length === 10 ? 'T12:00' : '')).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     if (!/^[0-9a-f]{32}$/.test(ft)) { $('view').innerHTML = '<div class="card">This link isn\'t complete. Ask Dr. Escobar for it again.</div>'; return; }
     let d;

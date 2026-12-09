@@ -99,7 +99,7 @@
     const KINDS = {
       officer: { group: 'pos', label: 'I hold an SNA executive or committee chair position', rate: '1 point for holding the position and attending meetings · no proof required', what: 'Your position', ph: 'Type your position', unit: 'none', positions: true },
       recognition: { group: 'act', label: 'Worked Recognition Ceremony', rate: '0.2 point per hour', what: 'Which ceremony', ph: 'e.g. Fall 2026 ceremony', unit: 'hours' },
-      activity: { group: 'act', label: 'SNA activity worked', rate: '0.1 point per hour', what: 'Activity', ph: 'Type the activity', unit: 'hours', list: true },
+      activity: { group: 'act', label: 'SNA activity worked', rate: 'Points per hour depend on the activity', what: 'Activity', ph: 'Type the activity', unit: 'hours', list: true },
       outside: { group: 'act', label: 'Volunteering outside SNA', rate: '0.1 point per hour · up to 0.3 point (3 hours)', what: 'Where you volunteered', ph: 'e.g. River Valley food bank', unit: 'hours' },
       blood: { group: 'act', label: 'Blood donation', rate: '0.5 point each successful donation (attempts don\'t count)', what: 'Where', ph: 'e.g. Arkansas Blood Institute', unit: 'qty', proof: 'Donation info sheet' },
       plasma: { group: 'act', label: 'Plasma donation', rate: '0.5 point each successful donation (attempts don\'t count)', what: 'Where', ph: 'e.g. plasma center name', unit: 'qty', proof: 'Donation info sheet' },
@@ -111,7 +111,7 @@
       const parts = [
         ['Officer / committee chair', ok.some(x => x.kind === 'officer') ? 1 : 0],
         ['Recognition ceremony', 0.2 * sum(['recognition'], 'hours')],
-        ['SNA activities', 0.1 * sum(['activity'], 'hours')],
+        ['SNA activities', ok.filter(x => x.kind === 'activity').reduce((t, x) => t + Number(x.hours || 0) * Number(x.rate || 0.1), 0)],
         ['Volunteering outside SNA', Math.min(0.3, 0.1 * sum(['outside'], 'hours'))],
         ['Blood / plasma donations', 0.5 * sum(['blood', 'plasma'], 'qty')],
         ['Item donations (1 max)', Math.min(1, 0.1 * Math.floor(sum(['items'], 'amount') / 10))]
@@ -119,7 +119,10 @@
       const raw = r2(parts.reduce((t, p) => t + p[1], 0));
       return { parts, raw, total: Math.min(2, raw) };
     }
-    const detail = x => x.kind === 'items' ? money(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : Number(x.hours) + ' hr';
+    const clock = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
+    const hoursBetween = (a, b) => { if (!/^\d{1,2}:\d{2}$/.test(a || '') || !/^\d{1,2}:\d{2}$/.test(b || '')) return null; const [h1, m1] = a.split(':').map(Number), [h2, m2] = b.split(':').map(Number), d = (h2 * 60 + m2) - (h1 * 60 + m1); return d > 0 ? r2(d / 60) : null; };
+    const actList = () => (me.activities || []).map(a => typeof a === 'string' ? { name: a, rate: 0.1 } : a).filter(a => a && a.name);
+    const detail = x => x.kind === 'items' ? money(x.amount) : (x.kind === 'blood' || x.kind === 'plasma') ? x.qty + ' donation' + (x.qty > 1 ? 's' : '') : x.kind === 'officer' ? '' : (x.time_in ? clock(x.time_in) + '–' + clock(x.time_out) + ' (' + Number(x.hours) + ' hr)' : Number(x.hours) + ' hr') + (x.kind === 'activity' ? ' × ' + Number(x.rate || 0.1) + '/hr' : '');
     const STATUS = { approved: 'APPROVED', pending: 'WAITING', denied: 'NOT APPROVED' };
 
     // Signed in = ATU email remembered on this phone (and name/level for students not on the list yet).
@@ -213,7 +216,7 @@
           (c.raw > 2 ? '<p class="muted" style="margin:4px 0">You\'ve earned ' + c.raw + ', but 2 is the most per level.</p>' : '') +
           (wait.length ? '<p class="muted" style="margin:4px 0">⏳ ' + wait.length + ' waiting for faculty approval.</p>' : '') +
           '<div class="brk">' + c.parts.filter(p => p[1] > 0).map(p => '<span>' + esc(p[0]) + '</span><span>' + p[1] + '</span>').join('') + '</div>' +
-          (items.length ? '<div style="margin-top:10px">' + items.map(x => '<div class="item"><span><b>' + esc(KINDS[x.kind].label) + '</b>' + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · ' + esc(detail(x)) : '') + '<br><span class="muted">' + [x.date ? new Date(x.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '', x.by ? 'to ' + x.by : '', x.files ? '📎 ' + x.files : '', x.note ? '“' + x.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</span></span><span class="tag ' + x.status + '">' + STATUS[x.status] + '</span></div>').join('') + '</div>' : '<p class="muted">Nothing added yet this semester.</p>') +
+          (items.length ? '<div style="margin-top:10px">' + items.map(x => '<div class="item"><span><b>' + esc(KINDS[x.kind].label) + '</b>' + (x.what ? ' · ' + esc(x.what) : '') + (detail(x) ? ' · ' + esc(detail(x)) : '') + '<br><span class="muted">' + [x.date ? new Date(x.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '', x.source === 'sheet' ? '📋 From sign-in sheet' : x.by ? 'to ' + x.by : '', x.files ? '📎 ' + x.files : '', x.note ? '“' + x.note + '”' : ''].filter(Boolean).map(esc).join(' · ') + '</span></span><span class="tag ' + x.status + '">' + STATUS[x.status] + '</span></div>').join('') + '</div>' : '<p class="muted">Nothing added yet this semester.</p>') +
           (fin && fin.status === 'approved' ? note(true, '✅ Final: ' + pts(fin.total) + ' approved by Dr. Escobar for Level ' + L + '.')
             : fin && fin.status === 'pending' ? note(true, '📨 Sent to Dr. Escobar for final approval (' + pts(fin.total) + ').')
             : (fin && fin.status === 'denied' ? note(false, 'Dr. Escobar sent your points back' + (fin.note ? ': “' + esc(fin.note) + '”' : '.') + ' Fix it, then finalize again.') : '') +
@@ -272,17 +275,20 @@
     function fields() {
       const k = KINDS[kind];
       if (!k) { $('fields').innerHTML = ''; return; }
-      const acts = (k.positions ? me.positions || [] : me.activities || []).filter(Boolean);
+      const acts = (k.positions ? me.positions || [] : actList().map(a => a.name)).filter(Boolean);
       if (k.positions && me.role) me.role.split(' · ').forEach(r => { if (!acts.includes(r)) acts.unshift(r); });
       $('fields').innerHTML = '<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:4px">' +
-        ((k.list || k.positions) && acts.length ? '<label>' + esc(k.what) + '<select id="ws">' + (k.positions && !me.role ? '<option value="-">Pick your position…</option>' : '') + acts.map(a => '<option' + (k.positions && me.role && me.role.split(' · ')[0] === a ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '<option value="">Other (type it)</option></select></label>' + (k.positions && me.role ? '<p class="muted" style="margin:4px 0 0">The SNA list shows you as <b>' + esc(me.role) + '</b>.</p>' : '') + '<input id="w" maxlength="120" placeholder="' + esc(k.ph) + '" style="margin-top:6px" hidden>'
+        ((k.list || k.positions) && acts.length ? '<label>' + esc(k.what) + '<select id="ws">' + (k.positions && !me.role ? '<option value="-">Pick your position…</option>' : '') + acts.map(a => { const r = !k.positions && actList().find(x => x.name === a); return '<option value="' + esc(a) + '"' + (k.positions && me.role && me.role.split(' · ')[0] === a ? ' selected' : '') + '>' + esc(a) + (r ? ' — ' + Number(r.rate) + ' pt/hr' : '') + '</option>'; }).join('') + '<option value="">Other (type it)</option></select></label>' + (k.positions && me.role ? '<p class="muted" style="margin:4px 0 0">The SNA list shows you as <b>' + esc(me.role) + '</b>.</p>' : '') + '<input id="w" maxlength="120" placeholder="' + esc(k.ph) + '" style="margin-top:6px" hidden>'
           : '<label>' + esc(k.what) + '<input id="w" maxlength="120" placeholder="' + esc(k.ph) + '"' + (k.orgs ? ' list="orgs"' : '') + '></label>') +
         (k.orgs ? '<datalist id="orgs">' + ORGS.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist><p class="muted" style="margin:4px 0 0">Approved: ' + ORGS.join(', ') + '. Others need Dr. DuBose\'s approval.</p>' : '') +
         (k.unit === 'none' ? '<input id="dt" type="hidden">' : '<div class="grid2"><label>Date<input id="dt" type="date"></label>') +
-        (k.unit === 'hours' ? '<label>Hours<input id="n" inputmode="decimal" placeholder="e.g. 2.5"></label>' : k.unit === 'amount' ? '<label>Value of items ($)<input id="n" inputmode="decimal" placeholder="e.g. 25"></label>' : k.unit === 'qty' ? '<label>How many donations<input id="n" inputmode="numeric" value="1"></label>' : '') + (k.unit === 'none' ? '' : '</div>') +
+        (k.unit === 'hours' ? '<span></span></div><div class="grid2"><label>Time you arrived<input id="tin" type="time"></label><label>Time you left<input id="tout" type="time"></label></div><p class="muted" id="hrsMsg" style="margin:4px 0 0"></p><div>' : k.unit === 'amount' ? '<label>Value of items ($)<input id="n" inputmode="decimal" placeholder="e.g. 25"></label>' : k.unit === 'qty' ? '<label>How many donations<input id="n" inputmode="numeric" value="1"></label>' : '') + (k.unit === 'none' ? '' : '</div>') +
         '<label>' + (k.proof || 'Proof (optional)') + ' — photos or documents<input id="pf" type="file" accept="image/*,application/pdf,.doc,.docx" multiple></label>' +
         '<label>Who signed or other details (optional)<input id="pt" maxlength="160" placeholder="e.g. Signed by Dr. Smith"></label></div>';
-      if ($('ws')) $('ws').onchange = () => { $('w').hidden = $('ws').value !== ''; if (!$('w').hidden) $('w').focus(); };
+      const rateNow = () => { if (kind === 'recognition') return 0.2; if (kind !== 'activity') return 0.1; const a = $('ws') && $('ws').value ? actList().find(x => x.name === $('ws').value) : null; return a ? Number(a.rate) : 0.1; };
+      const hrs = () => { if (!$('hrsMsg')) return; const h = hoursBetween($('tin').value, $('tout').value); $('hrsMsg').innerHTML = h ? '<b>' + h + ' hours</b> × ' + rateNow() + ' = <b>' + r2(h * rateNow()) + ' points</b>' + (kind === 'outside' ? ' (0.3 max for outside volunteering)' : '') : ($('tin').value && $('tout').value ? '<span style="color:var(--red)">The time you left has to be after the time you arrived.</span>' : ''); };
+      if ($('tin')) { $('tin').oninput = hrs; $('tout').oninput = hrs; }
+      if ($('ws')) $('ws').onchange = () => { $('w').hidden = $('ws').value !== ''; if (!$('w').hidden) $('w').focus(); hrs(); };
     }
     function wireAdd() {
       document.querySelectorAll('input[name=kind]').forEach(r => r.onchange = () => { kind = r.value; document.querySelectorAll('.pick').forEach(p => p.classList.toggle('on', p.querySelector('input').checked)); fields(); });
@@ -293,10 +299,10 @@
       const out = $('out'), k = KINDS[kind];
       if (!k) { out.innerHTML = note(false, 'Check the activity or donation you did.'); return; }
       const what = $('ws') && $('ws').value && $('ws').value !== '-' ? $('ws').value : $('w').value.trim();
-      const n = $('n') ? Number($('n').value.replace(/[$,\s]/g, '')) : 0;
+      const n = k.unit === 'hours' ? (hoursBetween($('tin').value, $('tout').value) || 0) : $('n') ? Number($('n').value.replace(/[$,\s]/g, '')) : 0;
       const files = [...$('pf').files];
       if (!what) { out.innerHTML = note(false, kind === 'officer' ? 'Pick your position.' : 'Fill in ' + k.what.toLowerCase() + '.'); return; }
-      if (k.unit !== 'none' && !(n > 0)) { out.innerHTML = note(false, k.unit === 'amount' ? 'Enter the value of the items.' : k.unit === 'qty' ? 'Enter how many donations.' : 'Enter your hours.'); return; }
+      if (k.unit !== 'none' && !(n > 0)) { out.innerHTML = note(false, k.unit === 'amount' ? 'Enter the value of the items.' : k.unit === 'qty' ? 'Enter how many donations.' : 'Enter the time you arrived and the time you left (left has to be after arrived).'); return; }
       if (kind === 'items' && !files.length) { out.innerHTML = note(false, 'Add a photo of your donation receipt.'); return; }
       if (files.length > 5) { out.innerHTML = note(false, 'Add 5 files or fewer.'); return; }
       if (!$('fac').value) { out.innerHTML = note(false, 'Pick the faculty member who will approve it.'); return; }
@@ -304,7 +310,7 @@
       try {
         const paths = files.length ? await upload(files, out) : [];
         const item = { kind, what, date: $('dt').value, proof: $('pt').value.trim(), files: paths };
-        if (k.unit === 'hours') item.hours = n; else if (k.unit === 'amount') item.amount = n; else if (k.unit === 'qty') item.qty = Math.round(n);
+        if (k.unit === 'hours') { item.hours = n; item.time_in = $('tin').value; item.time_out = $('tout').value; } else if (k.unit === 'amount') item.amount = n; else if (k.unit === 'qty') item.qty = Math.round(n);
         const r = await rpc('dues_points_submit', { p_token: token, p_first: who.first || '', p_last: who.last || '', p_lvl: who.lvl == null ? null : who.lvl, p_email: who.email, p_approver: $('fac').value, p_items: [item] });
         if (r.ok) {
           notify(); kind = '';
