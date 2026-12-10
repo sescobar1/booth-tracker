@@ -64,8 +64,8 @@
     .pay:first-child { border-top: 0; }
     .linkbox { font-size: .82rem; word-break: break-word; background: var(--card); border: 1px dashed var(--line); padding: 8px; border-radius: 8px; white-space: pre-wrap; }
     .toast { display: flex; align-items: center; position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 99px; z-index: 20; font-size: .92rem; max-width: 90vw; }
-    nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: grid; grid-template-columns: repeat(7, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-    nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .66rem; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
+    nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: grid; grid-template-columns: repeat(9, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+    nav#nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: .6rem; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: 700; padding: 8px 0 10px; display: grid; justify-items: center; gap: 1px; cursor: pointer; }
     nav#nav button span { font-size: 1.35rem; line-height: 1.2; filter: grayscale(1); opacity: .6; }
     nav#nav button.on { color: var(--navy); }
     nav#nav button span { position: relative; }
@@ -168,7 +168,7 @@
       if (!settings.term_key) settings.term_key = termOfDate(today());
       members = m.data || []; payments = p.data || [];
       if (termOfDate(today()) > cur()) banner = 'It\'s a new semester. When you\'re ready, tap 🔄 Start ' + termName(cur() + 1) + ' to clear the list.';
-      if (location.hash === '#points' || location.hash === '#chat') { mode = location.hash.slice(1); history.replaceState(null, '', location.pathname + location.search); }
+      if (['#points', '#chat', '#approvals', '#events'].includes(location.hash)) { mode = location.hash.slice(1); history.replaceState(null, '', location.pathname + location.search); }
       loadChatRows().then(() => drawNav());
       setInterval(() => { if (mode !== 'chat' && document.visibilityState === 'visible') loadChatRows().then(() => drawNav()); }, 60000);
       draw();
@@ -206,7 +206,7 @@
     function modeTabs() { return ''; }
     function drawNav() {
       let nav = $('nav'); if (!nav) { nav = document.createElement('nav'); nav.id = 'nav'; document.body.appendChild(nav); }
-      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points', ptsWaiting()], ['chat', '💬', 'Chat', chatUnread()], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l, n]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"' + (n ? ' aria-label="' + l + ', ' + n + ' new"' : '') + '><span>' + ic + (n ? '<i class="nbadge">' + (n > 99 ? '99+' : n) + '</i>' : '') + '</span>' + l + '</button>').join('');
+      nav.innerHTML = [['dues', '💵', 'Dues'], ['cords', '🎓', 'Cords'], ['points', '📝', 'Points', ptsWaiting()], ['approvals', '👩‍🏫', 'Approve', facWaiting()], ['events', '📅', 'Events'], ['chat', '💬', 'Chat', chatUnread()], ['officers', '⭐', 'Officers'], ['election', '🗳', 'Election'], ['snacks', '🍪', 'Snacks']].map(([k, ic, l, n]) => '<button type="button" class="' + (mode === k ? 'on' : '') + '" data-mode="' + k + '"' + (n ? ' aria-label="' + l + ', ' + n + ' new"' : '') + '><span>' + ic + (n ? '<i class="nbadge">' + (n > 99 ? '99+' : n) + '</i>' : '') + '</span>' + l + '</button>').join('');
       nav.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; draw(); scrollTo(0, 0); });
       $('fab').hidden = mode !== 'dues';
     }
@@ -215,6 +215,8 @@
       if (mode === 'cords') return drawCords();
       if (mode === 'chat') { drawChatAdmin(); return; }
       if (mode === 'points') { $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · SNA points'; pointsPanel(); wireModes(); return; }
+      if (mode === 'approvals') { $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · Faculty approvals'; facultyApprovals(); wireModes(); return; }
+      if (mode === 'events') { $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · Events'; eventsPanel(); wireModes(); return; }
       if (mode === 'officers') return drawOfficers();
       if (mode === 'election') return drawElection();
       if (mode === 'snacks') return drawSnacks();
@@ -584,7 +586,7 @@
     async function refreshPts() {
       const [m] = await Promise.all([sb.from('dues_members').select('*').order('name'), loadPts()]);
       if (!m.error) members = m.data || [];
-      draw(); pointsPanel();
+      draw(); if (mode !== 'approvals' && mode !== 'events') pointsPanel();
     }
     // Students who have signed in to the SNA app (on your list vs. new)
     const joinedCount = () => { const em = new Set(members.filter(m => m.active).map(m => String(m.email || '').toLowerCase())), keys = pJoins.map(x => x.key).filter(k => k !== 'sescobar@atu.edu'), on = keys.filter(k => em.has(k)).length; return { all: keys.length, on, add: keys.length - on, list: members.filter(m => m.active && m.lvl >= 0).length }; };
@@ -616,6 +618,9 @@
       });
       sendFile('SNA end of semester ' + termName(T) + '.csv', [['Student', 'Level', 'ATU email', 'Cell', 'SNA position', 'Dues ' + termName(T), 'Signed up for app', 'Event/activity hours', 'Recognition Ceremony hours', 'Outside volunteer hours', 'Blood/plasma donations', 'Item donations $', 'Approved points so far', 'Items waiting', 'Final status', 'Final points', 'Points L0 / L1 / L2 / L3 / L4', 'Cords points total']].concat(rows).map(csvLine).join('\n'));
     }
+    const facWaiting = () => pLog.filter(l => l.term_key === cur() && l.approver_id && l.source !== 'sheet' && l.source !== 'checkin' && l.status === 'pending').length;
+    // Show a panel in the page when its own tab is open, or as a pop-up from another tab.
+    const inTab = m => mode === m ? html => { close(); $('view').innerHTML = '<div class="card">' + html + '</div>'; } : open;
     const ptsWaiting = () => pFinal.filter(f => f.status === 'pending' && f.term_key === cur()).length + pRec.filter(r => r.status === 'pending').length + pLog.filter(l => l.status === 'pending' && l.source === 'checkin' && l.fixed_by_student).length;
     // Open private proof files (receipts, photos) in a new tab.
     async function openFiles(paths) {
@@ -886,7 +891,7 @@
     async function eventsPanel() {
       await loadEvents();
       const acts = actsList();
-      open('<h2>📍 Events, sign-ups & check-in</h2><p class="helper">Students get a phone alert when you add an event (if they turned alerts on), and reminders the day before and an hour before their shift. Check-in opens 15 minutes before the start and closes 30 minutes after the end.</p>' +
+      inTab('events')('<h2>📍 Events, sign-ups & check-in</h2><p class="helper">Students get a phone alert when you add an event (if they turned alerts on), and reminders the day before and an hour before their shift. Check-in opens 15 minutes before the start and closes 30 minutes after the end.</p>' +
         '<div class="actions"><button type="button" class="btn ghost small" id="evOff">🧑‍🤝‍🧑 Officer link</button><button type="button" class="btn ghost small" id="evRep">📊 Hours report</button><button type="button" class="btn ghost small" id="evCsv">⬇ Hours spreadsheet</button></div>' +
         '<details class="card" style="margin:8px 0"' + (pEvents.length ? '' : ' open') + '><summary style="cursor:pointer"><b>➕ New event</b></summary>' +
         '<label>Activity (sets points per hour)</label><select id="evAct" style="width:100%">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
@@ -903,7 +908,7 @@
         '<div class="actions"><button type="button" class="btn ghost" id="evX">Back</button></div>');
       const wireSh = () => document.querySelectorAll('.shX').forEach(b => b.onclick = () => b.parentNode.remove());
       wireSh();
-      $('evX').onclick = () => pointsPanel();
+      if (mode === 'events') $('evX').hidden = true; else $('evX').onclick = () => pointsPanel();
       $('evOff').onclick = () => officerLink();
       $('evRep').onclick = () => hoursReport(false);
       $('evCsv').onclick = () => hoursReport(true);
@@ -1064,7 +1069,7 @@
         '<br><small class="helper" style="margin:0">' + [l.on_date ? fmtDate(l.on_date) : '', l.proof, 'sent ' + fmtDate(String(l.created_at || '').slice(0, 10)), !open ? (l.status === 'approved' ? '✓ ' : '✗ ') + (l.decided_by || '') + (l.note ? ' “' + l.note + '”' : '') : ''].filter(Boolean).map(esc).join(' · ') + '</small></span>' +
         (open ? '<span style="white-space:nowrap;margin-left:6px"><button type="button" class="btn small" data-f1ok="' + l.id + '" aria-label="Approve">✓</button> <button type="button" class="btn ghost small" data-f1no="' + l.id + '" aria-label="Not approved">✗</button></span>'
           : '<button type="button" class="btn ghost small" data-f1undo="' + l.id + '">Undo</button>') + '</div>';
-      open('<h2>👩‍🏫 Faculty approvals · ' + termName(T) + '</h2><p class="helper">Everything students sent to faculty. Approve for any faculty member — check several and approve them together, or use ✓ / ✗ on one.</p>' +
+      inTab('approvals')('<h2>👩‍🏫 Faculty approvals · ' + termName(T) + '</h2><p class="helper">Everything students sent to faculty. Approve for any faculty member — check several and approve them together, or use ✓ / ✗ on one.</p>' +
         '<div class="tabs" style="flex-wrap:wrap">' + [['all', 'All faculty', waitAll.length]].concat(aps.map(a => [a.id, a.name, waitAll.filter(l => l.approver_id === a.id).length])).map(([k, l, n]) => '<button type="button" class="chip' + (facFilter === k ? ' on' : '') + '" data-ff="' + k + '">' + esc(l) + ' (' + n + ')</button>').join('') + '</div>' +
         '<div class="actions" style="position:sticky;top:0;background:var(--card);z-index:2;padding:6px 0"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="fAll" style="width:20px;height:20px"> Select all</label><button type="button" class="btn small" id="fOk" disabled>✓ Approve selected</button><button type="button" class="btn ghost small" id="fNo" disabled>✗ Not approve selected</button></div>' +
         shownAps.map(a => { const w = waitAll.filter(l => l.approver_id === a.id), d = all.filter(l => l.approver_id === a.id && l.status !== 'pending').sort((x, y) => String(y.decided_at).localeCompare(String(x.decided_at)));
@@ -1095,7 +1100,8 @@
       document.querySelectorAll('[data-pf]').forEach(b => b.onclick = e => { e.stopPropagation(); openFiles((pLog.find(l => l.id === b.dataset.pf) || {}).files || []); });
       document.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { facFilter = b.dataset.ff; facultyApprovals(); });
       $('fDone').onclick = () => { facShowDone = !facShowDone; facultyApprovals(); };
-      $('fX').onclick = () => pointsPanel();
+      if (mode === 'approvals') $('fX').hidden = true; else $('fX').onclick = () => pointsPanel();
+      drawNav();
     }
 
     const apName = id => (approvers.find(a => a.id === id) || {}).name || '—';
@@ -1140,8 +1146,8 @@
       document.querySelectorAll('.aX').forEach(b => b.onclick = () => b.parentNode.remove());
       $('actMore').onclick = () => { const d = document.querySelector('.actRow').cloneNode(true); d.querySelector('.aN').value = ''; d.querySelector('.aR').value = '0.1'; d.querySelector('.aX').onclick = () => d.remove(); $('actRows').appendChild(d); d.querySelector('.aN').focus(); };
       $('pSheet').onclick = () => sheetUpload();
-      $('pEvents').onclick = () => eventsPanel();
-      $('pFac').onclick = () => facultyApprovals();
+      $('pEvents').onclick = () => { mode = 'events'; draw(); scrollTo(0, 0); };
+      $('pFac').onclick = () => { mode = 'approvals'; draw(); scrollTo(0, 0); };
       $('pReport').onclick = () => levelReport();
       $('pExport').onclick = () => semesterExport();
       $('pMail').onclick = () => emailReminders();
