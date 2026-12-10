@@ -1569,11 +1569,12 @@
           if (askDone && !fail(await sb.from('dues_settings').update({ ca_decided: decided }).eq('owner', user.id))) settings.ca_decided = decided;
           // sales: added to each student's weekly total (Monday–Sunday), not kept one by one
           const wkOf = iso => { const t = new Date(iso + 'T12:00'); t.setDate(t.getDate() - (t.getDay() + 6) % 7); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+          const wkKey = iso => { const w = wkOf(iso), s = termStart(termOfDate(iso)); return w < s ? s : w; }; // a week never spans Jan 1 or Aug 1
           const wkTxt = iso => new Date(iso + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
           const groups = {};
-          sales.forEach(x => { const who = String(x.r['Name of sender/receiver'] || '').slice(0, 80), wk = wkOf(x.d), k = wk + '|' + who; (groups[k] = groups[k] || { who, wk, d: x.d, a: 0, q: 0 }); groups[k].a += x.a; groups[k].q++; if (x.d > groups[k].d) groups[k].d = x.d; });
+          sales.forEach(x => { const who = String(x.r['Name of sender/receiver'] || '').slice(0, 80), wk = wkKey(x.d), k = wk + '|' + who; (groups[k] = groups[k] || { who, wk, d: x.d, a: 0, q: 0 }); groups[k].a += x.a; groups[k].q++; if (x.d > groups[k].d) groups[k].d = x.d; });
           for (const g of Object.values(groups)) {
-            const old = snacks.find(y => y.kind === 'sale' && y.source === 'week' && y.who === g.who && wkOf(y.entry_date) === g.wk);
+            const old = snacks.find(y => y.kind === 'sale' && y.source === 'week' && y.who === g.who && wkKey(y.entry_date) === g.wk);
             const q = (old ? Number(old.qty) || 1 : 0) + g.q, row = { amount: Math.round(((old ? Number(old.amount) : 0) + g.a) * 100) / 100, qty: q, entry_date: old && old.entry_date > g.d ? old.entry_date : g.d, note: q + ' snack purchase' + (q === 1 ? '' : 's') + ' · week of ' + wkTxt(g.wk) };
             const r = old ? await sb.from('snack_entries').update(row).eq('id', old.id).select().single() : await sb.from('snack_entries').insert({ owner: user.id, kind: 'sale', who: g.who, receipt: '', source: 'week', ...row }).select().single();
             if (fail(r)) break;
@@ -1707,8 +1708,9 @@
     // ---- 🍪 Snack closet money ----
     // A closed semester keeps everything up to the day it was closed; anything after rolls into the next semester.
     const snClosed = () => settings.snack_closed || {};
-    const termOfEntry = d => { let k = termOfDate(d); const c = snClosed(); while (c[k] && d > c[k].closed_on) k++; return k; };
-    const openTerm = () => { let k = termOfEntry(today()); while (snClosed()[k]) k++; return k; };
+    // Snack semesters always start over on January 1 (spring) and August 1 (fall).
+    const termOfEntry = d => termOfDate(d);
+    const openTerm = () => termOfDate(today());
     const ITEMS = [['Chips', /chip|dorito|cheeto|takis|pringle|veggie straw/i], ['Soda', /soda|coke|dr\.? ?pepper|sprite|pop\b|can drink|canned drink/i], ['Alani / energy', /alani|energy|celsius|red ?bull|monster/i], ['Pop-Tarts', /pop ?tart|pot tart/i], ['Water', /water/i], ['Cup of noodles / mac', /noodle|ramen|\bmac\b/i], ['Muffins', /muffin/i], ['Cookies / Oreos', /cookie|oreo|nutter/i], ['Cheez-Its / crackers', /cheez|cheese it|crackers?|goldfish/i], ['Breakfast / granola bars', /breakfast|granola|nutri|\bbars?\b/i], ['Popcorn', /pop ?corn/i], ['Little Debbie / honey buns', /debbie|honey ?bun|oatmeal pie|snack cake/i], ['Rice Krispies', /rice cri|krispi/i], ['Pretzels', /pretzel/i]];
     function snackStats(xs) {
       const sales = xs.filter(x => x.kind === 'sale'), cash = xs.filter(x => x.kind === 'cash'), buys = xs.filter(x => x.kind === 'expense');
@@ -1768,8 +1770,8 @@
       $('view').innerHTML =
         '<div class="tabs" style="margin-top:0">' + terms.map(k => '<button type="button" class="chip' + (k === snTerm ? ' on' : '') + '" data-snt="' + k + '">' + termName(k) + '</button>').join('') + '</div>' +
         '<div class="stats"><div class="stat"><span>Money in</span><b style="color:var(--green)">' + money(st.inn) + '</b><small class="helper" style="display:block;margin:0">Cash App ' + money(st.saleAmt) + ' · cash ' + money(st.cashAmt) + '</small></div><div class="stat"><span>Spent on snacks</span><b style="color:var(--red)">' + money(st.out) + '</b><small class="helper" style="display:block;margin:0">' + st.buys.length + ' purchases</small></div><div class="stat"><span>' + (st.profit >= 0 ? 'Profit' : 'Behind') + '</span><b style="color:' + color(st.profit) + '">' + money(Math.abs(st.profit)) + '</b><small class="helper" style="display:block;margin:0">' + termName(snTerm) + '</small></div></div>' +
-        (closedInfo ? '<p class="helper" style="margin:4px 0 0">🔒 ' + termName(snTerm) + ' was closed on ' + esc(fmtDate(closedInfo.closed_on)) + '. Anything dated after that counts toward ' + termName(snTerm + 1) + '. <button type="button" class="btn ghost small" id="snReopen">Reopen</button></p>' : '') +
-        '<div class="actions"><button type="button" class="btn" id="snBox">🪙 Count cash box</button><button type="button" class="btn ghost" id="snCash">💵 Add cash</button><button type="button" class="btn ghost" id="snStu">🧑‍🎓 Student cash purchase</button><button type="button" class="btn" id="snBuy">🛒 Add snack purchase</button><button type="button" class="btn ghost" id="snCa">📥 Cash App import</button><button type="button" class="btn ghost" id="snCsv">⬇ Download</button>' + (!closedInfo && snTerm === openTerm() ? '<button type="button" class="btn ghost" id="snClose">🏁 End of semester</button>' : '') + '</div>' +
+        (false ? '<p class="helper" style="margin:4px 0 0">🔒 ' + termName(snTerm) + ' was closed on ' + esc(fmtDate(closedInfo.closed_on)) + '. Anything dated after that counts toward ' + termName(snTerm + 1) + '. <button type="button" class="btn ghost small" id="snReopen">Reopen</button></p>' : '') +
+        '<div class="actions"><button type="button" class="btn" id="snBox">🪙 Count cash box</button><button type="button" class="btn ghost" id="snCash">💵 Add cash</button><button type="button" class="btn ghost" id="snStu">🧑‍🎓 Student cash purchase</button><button type="button" class="btn" id="snBuy">🛒 Add snack purchase</button><button type="button" class="btn ghost" id="snCa">📥 Cash App import</button><button type="button" class="btn ghost" id="snCsv">⬇ Download</button>' + '' + '</div>' +
         '<div class="card"><h2>📊 Snack closet evaluation · ' + termName(snTerm) + '</h2>' + (notes.length ? '<ul style="margin:6px 0 0;padding-left:20px">' + notes.map(n => '<li style="margin:4px 0">' + n + '</li>').join('') + '</ul>' : '<p class="helper">No snack money recorded for this semester yet.</p>') + '</div>' +
         shelfCard(st) +
         itemsCard() +
