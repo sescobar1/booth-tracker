@@ -1545,13 +1545,15 @@
           // link matched cash box counts to their deposit so they're never matched again
           for (const x of cashes) if (x.box && !document.querySelector('[data-sn="' + snNew.indexOf(x) + '"]')?.checked) { const rid = x.r['Transaction ID'] || ''; if (!fail(await sb.from('snack_entries').update({ receipt: rid }).eq('id', x.box.id))) x.box.receipt = rid; }
           if (pick.length) { const r = await sb.from('snack_entries').insert(pick).select(); if (!fail(r)) { snacks = r.data.concat(snacks); s += r.data.length; } }
-          // sales: added to each student's monthly total, not kept one by one
+          // sales: added to each student's weekly total (Monday–Sunday), not kept one by one
+          const wkOf = iso => { const t = new Date(iso + 'T12:00'); t.setDate(t.getDate() - (t.getDay() + 6) % 7); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+          const wkTxt = iso => new Date(iso + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
           const groups = {};
-          sales.forEach(x => { const who = String(x.r['Name of sender/receiver'] || '').slice(0, 80), k = x.d.slice(0, 7) + '|' + who; (groups[k] = groups[k] || { who, mo: x.d.slice(0, 7), d: x.d, a: 0, q: 0 }); groups[k].a += x.a; groups[k].q++; if (x.d > groups[k].d) groups[k].d = x.d; });
+          sales.forEach(x => { const who = String(x.r['Name of sender/receiver'] || '').slice(0, 80), wk = wkOf(x.d), k = wk + '|' + who; (groups[k] = groups[k] || { who, wk, d: x.d, a: 0, q: 0 }); groups[k].a += x.a; groups[k].q++; if (x.d > groups[k].d) groups[k].d = x.d; });
           for (const g of Object.values(groups)) {
-            const old = snacks.find(y => y.kind === 'sale' && y.who === g.who && y.entry_date.slice(0, 7) === g.mo);
-            const q = (old ? Number(old.qty) || 1 : 0) + g.q, row = { amount: Math.round(((old ? Number(old.amount) : 0) + g.a) * 100) / 100, qty: q, entry_date: old && old.entry_date > g.d ? old.entry_date : g.d, note: q + ' snack purchase' + (q === 1 ? '' : 's') };
-            const r = old ? await sb.from('snack_entries').update(row).eq('id', old.id).select().single() : await sb.from('snack_entries').insert({ owner: user.id, kind: 'sale', who: g.who, receipt: '', source: 'summary', ...row }).select().single();
+            const old = snacks.find(y => y.kind === 'sale' && y.source === 'week' && y.who === g.who && wkOf(y.entry_date) === g.wk);
+            const q = (old ? Number(old.qty) || 1 : 0) + g.q, row = { amount: Math.round(((old ? Number(old.amount) : 0) + g.a) * 100) / 100, qty: q, entry_date: old && old.entry_date > g.d ? old.entry_date : g.d, note: q + ' snack purchase' + (q === 1 ? '' : 's') + ' · week of ' + wkTxt(g.wk) };
+            const r = old ? await sb.from('snack_entries').update(row).eq('id', old.id).select().single() : await sb.from('snack_entries').insert({ owner: user.id, kind: 'sale', who: g.who, receipt: '', source: 'week', ...row }).select().single();
             if (fail(r)) break;
             if (old) Object.assign(old, r.data); else snacks.unshift(r.data);
           }
