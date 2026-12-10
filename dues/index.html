@@ -1459,8 +1459,8 @@
         if (/^shaana escobar$/i.test(who)) return 'cash';
         if (NOT_SNACK_RE.test(n)) return 'other';
         if (isDuesNote(n)) return 'dues';
-        if (SNACK_RE.test(n) || /^\$[\d.,]+ payment from/i.test(n) || !n || a <= 3) return 'sale';
-        return 'other';
+        if (SNACK_RE.test(n)) return 'sale';
+        return 'ask'; // not labeled dues or snacks: Dr. Escobar picks
       }
       if (a < 0) {
         if (t === 'P2P' && /^shaana escobar$/i.test(who)) return 'expense';
@@ -1481,7 +1481,7 @@
       const l = await sb.from('snack_links').select('*'); if (!l.error) snLinks = l.data || [];
     }
     function cashImport() {
-      open('<h2>📥 Import from Cash App</h2><p class="helper">In Cash App, go to Activity → Statements → Export CSV, then choose that file here. One upload does both:<br>• <b>Dues</b> (notes like "dues", "SNA" or "Level 2") go to students.<br>• <b>Snacks</b> (snack sales, Cash App payments to you for buying snacks, and cash you deposit into the Cash App) go to the 🍪 Snacks tab. Store card purchases are for other supplies and aren\'t counted.<br>Anything already recorded is skipped, and you check everything before it saves.</p>' +
+      open('<h2>📥 Import from Cash App</h2><p class="helper">In Cash App, go to Activity → Statements → Export CSV, then choose that file here. One upload does both:<br>• <b>Dues</b> (notes like "dues", "SNA" or "Level 2") go to students.<br>• <b>Snacks</b> (snack sales, Cash App payments to you for buying snacks, and cash you deposit into the Cash App) go to the 🍪 Snacks tab. Store card purchases are for other supplies and aren\'t counted.<br>• <b>Not labeled</b> (no note, or a note that doesn\'t say dues or snacks): you pick Dues, Snack or Not counted for each one.<br>Anything already recorded is skipped, and you check everything before it saves.</p>' +
         '<label>Cash App CSV<input type="file" id="ciFile" accept=".csv,text/csv"></label><p class="helper" id="ciMsg"></p><div id="ciOut"></div><div class="actions"><button type="button" class="btn ghost" id="ciCancel">Cancel</button></div>');
       $('ciCancel').onclick = close;
       $('ciFile').onchange = async e => {
@@ -1490,7 +1490,7 @@
         if (!rows.length || !('Notes' in rows[0])) { $('ciMsg').textContent = 'That doesn\'t look like a Cash App export. It should have Date, Amount, Notes and Name of sender/receiver columns.'; return; }
         $('ciMsg').textContent = 'Sorting…';
         if (snacks === null) await loadSnacks();
-        const each = Number(settings.amount) || 5, start = termStart(cur());
+        const each = Number(settings.amount) || 5, lastImp = String(settings.snack_last_ts || settings.ca_ask_from || '').slice(0, 10), start = lastImp && lastImp < termStart(cur()) ? lastImp : termStart(cur()); // back to the last import, so payments made before a new semester starts aren't missed
         const seen = new Set(payments.map(p => String(p.receipt)));
         const snSeen = new Set(snacks.map(s => s.receipt).filter(Boolean)), snKey = new Set(snacks.map(s => s.entry_date + '|' + Number(s.amount).toFixed(2) + '|' + s.kind));
         const recent = rows.filter(r => r.Date.slice(0, 10) >= start).map(r => ({ r, k: sortCashApp(r) })).filter(x => x.k);
@@ -1514,17 +1514,23 @@
         const boxes = snacks.filter(y => y.kind === 'cash' && y.source === 'box' && !y.receipt).slice();
         cashes.forEach(x => { const i = boxes.findIndex(b => Math.abs(Number(b.amount) - x.a) < 0.01 && b.entry_date <= x.d && (new Date(x.d) - new Date(b.entry_date)) / 864e5 <= 21); if (i >= 0) { x.box = boxes[i]; boxes.splice(i, 1); } });
         const others = recent.filter(x => x.k === 'other'), selfs = [];
+        // Not labeled: ask. Ones dated before this feature were already sorted the old way.
+        const decided = Object.assign({}, settings.ca_decided || {}), askFrom = settings.ca_ask_from || '';
+        const asks = recent.filter(x => x.k === 'ask' && x.r.Date.slice(0, 19) > askFrom && !decided[x.r['Transaction ID']] && !seen.has(x.r['Transaction ID']))
+          .map(x => ({ r: x.r, a: caAmt(x.r.Amount), d: x.r.Date.slice(0, 10), m: guessStudent(x.r['Name of sender/receiver'], everyone) || guessStudent(x.r.Notes, everyone) })).sort((x, y) => x.r.Date.localeCompare(y.r.Date));
+        const askOpt = x => '<option value="">Decide later</option><option value="snack">🍪 Snack</option><option value="other">🚫 Not counted</option><optgroup label="💵 Dues from…">' + everyone.concat(extra).sort((a, b) => a.name.localeCompare(b.name)).map(m => '<option value="m:' + m.id + '">' + esc(m.name) + (x.m && x.m.id === m.id ? ' ← likely' : '') + (m.active ? '' : ' (past)') + '</option>').join('') + '</optgroup>';
         const sum = xs => xs.reduce((t, x) => t + x.a, 0);
-        $('ciMsg').innerHTML = termName(cur()) + ' so far: <b>' + fresh.length + '</b> new dues payments · <b>' + sales.length + '</b> new snack sales (' + money(sum(sales)) + ') · <b>' + buys.length + '</b> new snack purchases (' + money(sum(buys)) + ') · <b>' + cashes.length + '</b> new cash deposits (' + money(sum(cashes)) + '). Already recorded items are skipped.';
+        $('ciMsg').innerHTML = 'Since ' + fmtDate(start) + ': <b>' + fresh.length + '</b> new dues payments · <b>' + sales.length + '</b> new snack sales (' + money(sum(sales)) + ') · <b>' + buys.length + '</b> new snack purchases (' + money(sum(buys)) + ') · <b>' + cashes.length + '</b> new cash deposits (' + money(sum(cashes)) + '). Already recorded items are skipped.';
         const opt = sel => '<option value="">— skip —</option>' + everyone.concat(extra).sort((a, b) => a.name.localeCompare(b.name)).map(m => '<option value="' + m.id + '"' + (sel && sel.id === m.id ? ' selected' : '') + '>' + esc(m.name) + (m.active ? '' : ' (past)') + '</option>').join('');
         const line = x => '<label style="display:flex;gap:8px;align-items:flex-start;margin:5px 0;color:var(--ink);font-weight:400;font-size:.9rem"><input type="checkbox" data-sn="' + snNew.indexOf(x) + '"' + (x.box ? '' : ' checked') + ' style="width:auto;margin-top:3px"><span style="flex:1">' + esc(fmtDate(x.d)) + ' · ' + esc(x.r['Name of sender/receiver'] || 'Cash Card') + ' · “' + esc(x.r.Notes) + '”' + (x.card ? ' <small style="color:var(--amber)">store card purchase — uncheck if it wasn\'t snacks</small>' : '') + (x.box ? ' <small style="color:var(--amber)">already logged from the cash box on ' + esc(fmtDate(x.box.entry_date)) + ', so it\'s unchecked</small>' : '') + '</span><b>' + money(x.a) + '</b></label>';
         $('ciOut').innerHTML =
           '<details class="card"' + (found.length ? ' open' : '') + '><summary><b>💵 Dues</b> · ' + found.length + ' new</summary>' + (found.length ? found.map((x, i) => '<div class="pay" style="flex-wrap:wrap"><small class="helper" style="width:100%;margin:0">' + esc(fmtDate(x.r.Date.slice(0, 10))) + ' · ' + money(x.a) + ' from ' + esc(x.r['Name of sender/receiver']) + ' · “' + esc(x.r.Notes) + '”</small><select data-cs="' + i + '" style="flex:1;min-width:0">' + opt(x.m) + '</select><label style="margin:0;display:flex;align-items:center;gap:4px;font-size:.85rem">semesters<input data-cn="' + i + '" inputmode="numeric" value="' + x.n + '" style="width:52px"></label>' + (x.snack ? '<small style="width:100%;color:var(--amber)">Includes snacks — only ' + money(each * x.n) + ' counted as dues</small>' : '') + '</div>').join('') : '<p class="helper">Nothing new.</p>') + '</details>' +
+          (asks.length ? '<div class="card" style="border-left:5px solid var(--amber)"><b>❓ Not labeled · ' + asks.length + '</b><p class="helper" style="margin:4px 0">These don\'t say dues or snacks. Pick what each one is. Anything left on “Decide later” is asked again next time.</p>' + asks.map((x, i) => '<div class="pay" style="flex-wrap:wrap"><small class="helper" style="width:100%;margin:0">' + esc(fmtDate(x.d)) + ' · <b>' + money(x.a) + '</b> from ' + esc(x.r['Name of sender/receiver']) + (x.r.Notes ? ' · “' + esc(x.r.Notes) + '”' : ' · no note') + '</small><select data-ask="' + i + '" style="flex:1;min-width:0">' + askOpt(x) + '</select><label style="margin:0;display:flex;align-items:center;gap:4px;font-size:.85rem">semesters<input data-askn="' + i + '" inputmode="numeric" value="' + Math.max(1, Math.round(x.a / each)) + '" style="width:52px"></label></div>').join('') + '</div>' : '') +
           '<div class="card"><b>🍪 Snack sales</b> · ' + sales.length + ' new · ' + money(sum(sales)) + '<p class="helper" style="margin:4px 0 0">Added to the totals and leaderboard; not listed one by one.</p></div>' +
           '<details class="card"' + (buys.length ? ' open' : '') + '><summary><b>🛒 Snack purchases</b> · ' + buys.length + ' new · ' + money(sum(buys)) + '</summary>' + (buys.map(line).join('') || '<p class="helper">Nothing new.</p>') + '</details>' +
           '<details class="card"' + (cashes.length ? ' open' : '') + '><summary><b>💵 Cash deposits</b> (money you put in the Cash App) · ' + cashes.length + ' new · ' + money(sum(cashes)) + '</summary>' + (cashes.map(line).join('') || '<p class="helper">Nothing new.</p>') + '</details>' +
           '<details class="card"><summary>Not counted · ' + (others.length + selfs.length) + '</summary><p class="helper">CPR, cords, T-shirts, pizza cards, store card purchases (supplies) and other money aren\'t dues or snacks. Everything you send into the SNA Cash App counts as a cash deposit, and everything the SNA Cash App sends you counts as a snack purchase.</p>' + others.concat(selfs).map(x => '<div class="pay"><span>' + esc(fmtDate(x.r.Date.slice(0, 10))) + ' · ' + esc(x.r['Name of sender/receiver'] || x.r['Transaction Type']) + ' · “' + esc(x.r.Notes) + '”</span><span>' + money(caAmt(x.r.Amount)) + '</span></div>').join('') + '</details>' +
-          ((found.length || snNew.length) ? '<div class="actions"><button type="button" class="btn" id="ciSave">Save</button></div>' : '<p class="helper">Nothing new to add. You\'re up to date ✓</p>');
+          ((found.length || snNew.length || asks.length) ? '<div class="actions"><button type="button" class="btn" id="ciSave">Save</button></div>' : '<p class="helper">Nothing new to add. You\'re up to date ✓</p>');
         if (!$('ciSave')) return;
         $('ciSave').onclick = async () => {
           $('ciSave').disabled = true; $('ciSave').textContent = 'Saving…'; let n = 0;
@@ -1545,6 +1551,22 @@
           // link matched cash box counts to their deposit so they're never matched again
           for (const x of cashes) if (x.box && !document.querySelector('[data-sn="' + snNew.indexOf(x) + '"]')?.checked) { const rid = x.r['Transaction ID'] || ''; if (!fail(await sb.from('snack_entries').update({ receipt: rid }).eq('id', x.box.id))) x.box.receipt = rid; }
           if (pick.length) { const r = await sb.from('snack_entries').insert(pick).select(); if (!fail(r)) { snacks = r.data.concat(snacks); s += r.data.length; } }
+          // not-labeled rows: your picks
+          let askDone = 0;
+          for (let i = 0; i < asks.length; i++) {
+            const x = asks[i], v = document.querySelector('[data-ask="' + i + '"]').value, tx = x.r['Transaction ID'] || ''; if (!v) continue;
+            if (v === 'snack') { sales.push({ r: x.r, kind: 'sale', a: x.a, d: x.d }); decided[tx] = 'snack'; }
+            else if (v === 'other') decided[tx] = 'other';
+            else { const m = members.find(y => y.id === v.slice(2)), sems = Math.max(1, Number(document.querySelector('[data-askn="' + i + '"]').value) || 1); if (!m) continue;
+              const from = Math.max(cur(), m.paid_through + 1), thru = from + sems - 1;
+              const r = await sb.from('dues_payments').insert({ owner: user.id, member_id: m.id, amount: Math.min(x.a, each * sems), paid_on: x.d, method: 'Cash App', receipt: tx, note: 'Cash App: ' + (x.r.Notes || 'no note'), through_term: thru }).select().single();
+              if (fail(r)) break;
+              const upd = { paid_through: Math.max(m.paid_through, thru), updated_at: new Date().toISOString() }; if (!m.active) Object.assign(upd, { active: true, graduated: '' });
+              if (fail(await sb.from('dues_members').update(upd).eq('id', m.id))) break;
+              payments.push(r.data); Object.assign(m, upd); n++; decided[tx] = 'dues'; }
+            askDone++;
+          }
+          if (askDone && !fail(await sb.from('dues_settings').update({ ca_decided: decided }).eq('owner', user.id))) settings.ca_decided = decided;
           // sales: added to each student's weekly total (Monday–Sunday), not kept one by one
           const wkOf = iso => { const t = new Date(iso + 'T12:00'); t.setDate(t.getDate() - (t.getDay() + 6) % 7); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
           const wkTxt = iso => new Date(iso + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
