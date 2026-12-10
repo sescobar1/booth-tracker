@@ -182,12 +182,10 @@
           return '<div style="border-top:1px solid var(--line);padding:12px 0 4px"><b style="font-size:1.05rem">' + esc(e.name) + '</b><br><span class="muted">' + esc(dayTxt(e.date)) + (t ? ' · ' + t : '') + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + Number(e.rate) + ' pt/hr</span>' +
             (e.details ? '<p style="margin:6px 0 0;white-space:pre-wrap">' + esc(e.details) + '</p>' : '') +
             (e.shifts.length ? '<div style="margin-top:8px">' + e.shifts.map(sh => { const left = sh.slots - sh.taken;
-              return '<div class="item" style="align-items:center"><span><b>' + clock(sh.start) + '–' + clock(sh.end) + '</b><br><span class="muted">' + sh.taken + ' of ' + sh.slots + ' filled' + (sh.names.length ? ' · ' + esc(sh.names.join(', ')) : '') + '</span></span>' +
+              return '<div class="item" style="align-items:center"><span><b>' + clock(sh.start) + '–' + clock(sh.end) + '</b><br><span class="muted">' + sh.taken + ' of ' + sh.slots + ' filled' + (sh.taken >= sh.slots ? ' · extras welcome' : '') + (sh.names.length ? ' · ' + esc(sh.names.join(', ')) : '') + '</span></span>' +
                 (sh.mine ? '<button type="button" class="chip on" data-shl="' + sh.id + '">✓ Signed up · Cancel</button>'
                   : e.window === 'over' ? '<span class="tag pending">OVER</span>'
-                  : left > 0 ? '<button type="button" class="chip" data-shj="' + sh.id + '">Sign up</button>'
-                  : sh.my_wait ? '<button type="button" class="chip" data-shu="' + sh.id + '">Waitlist #' + sh.my_wait + ' · Leave</button>'
-                  : '<button type="button" class="chip" data-shw="' + sh.id + '">FULL · Join waitlist' + (sh.waiting ? ' (' + sh.waiting + ')' : '') + '</button>') + '</div>'; }).join('') + '</div>' : '') +
+                  : '<button type="button" class="chip" data-shj="' + sh.id + '">' + (left > 0 ? 'Sign up' : 'Sign up as an extra') + '</button>') + '</div>'; }).join('') + '</div>' : '') +
             ci + fix + '</div>'; }).join('') : '<p class="muted">No upcoming events yet.</p>');
       if ($('pushOn')) $('pushOn').onclick = () => turnOnAlerts($('pushOn'));
       const go = async (fn, body) => { box.querySelectorAll('button').forEach(b => b.disabled = true); try { const r = await rpc(fn, body); evMsg = note(r.ok, esc(r.msg)); } catch (e) { evMsg = note(false, 'Something went wrong. Please try again.'); } loadEvents(); if (fn === 'dues_checkin') load(); };
