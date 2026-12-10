@@ -1721,16 +1721,20 @@
       return { sales, cash, buys, qty, saleAmt: S(sales), cashAmt: S(cash), inn, out, profit: Math.round((inn - out) * 100) / 100 };
     }
     function studentCashForm() {
-      open('<h2>🧑‍🎓 Student cash purchase</h2><p class="helper">Records cash a student paid for snacks, so it shows on their snack list and the leaderboard. It doesn\'t add to the closet money (count the cash box for that).</p>' +
-        '<label>Student<select id="scM" style="width:100%"><option value="">Pick student…</option>' + members.filter(m => m.active).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')</option>').join('') + '</select></label>' +
+      open('<h2>🧑‍🎓 Cash snack purchase</h2><p class="helper">Records cash a student, faculty member, student worker or anyone else paid for snacks, so it shows on their snack list and the leaderboard. It doesn\'t add to the closet money (count the cash box for that).</p>' +
+        '<label>Who paid<select id="scM" style="width:100%"><option value="">Pick who paid…</option><optgroup label="Not an SNA student">' + Object.entries(GRP).map(([k, l]) => '<option value="g:' + k + '">' + l + '</option>').join('') + '</optgroup><optgroup label="SNA student">' + members.filter(m => m.active).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')</option>').join('') + '</optgroup></select></label>' +
+        '<label id="scNmL" hidden>Their name<input id="scNm" placeholder="First Last" list="scNmList"></label><datalist id="scNmList">' + snLinks.filter(l => !l.member_id).map(l => '<option value="' + esc(l.name) + '">').join('') + '</datalist>' +
         '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Date<input id="scD" type="date" value="' + today() + '"></label><label>Snacks<input id="scQ" inputmode="numeric" value="1"></label><label>Amount $<input id="scA" inputmode="decimal" placeholder="1.00"></label></div>' +
         '<div class="actions"><button type="button" class="btn" id="scSave">Save</button><button type="button" class="btn ghost" id="scX">Cancel</button></div>');
       $('scX').onclick = close;
+      $('scM').onchange = () => { $('scNmL').hidden = !$('scM').value.startsWith('g:'); if (!$('scNmL').hidden) $('scNm').focus(); };
       $('scSave').onclick = async () => {
-        const m = members.find(x => x.id === $('scM').value), q = Math.max(1, Math.round(Number($('scQ').value) || 1)), a = Math.round(Number($('scA').value) * 100) / 100;
-        if (!m || !(a > 0)) { toast('Pick the student and the amount'); return; }
-        const who = (m.name.split(',').slice(1).join(' ').replace(/\(.*?\)/g, '').trim() + ' ' + m.name.split(',')[0].replace(/\(.*?\)/g, '').trim()).trim();
+        const v = $('scM').value, g = v.startsWith('g:') ? v.slice(2) : null, m = g ? null : members.find(x => x.id === v), q = Math.max(1, Math.round(Number($('scQ').value) || 1)), a = Math.round(Number($('scA').value) * 100) / 100;
+        const nm = $('scNm').value.trim().replace(/\s+/g, ' ');
+        if ((!m && !(g && nm)) || !(a > 0)) { toast(g ? 'Type their name and the amount' : 'Pick who paid and the amount'); return; }
+        const who = g ? nm : (m.name.split(',').slice(1).join(' ').replace(/\(.*?\)/g, '').trim() + ' ' + m.name.split(',')[0].replace(/\(.*?\)/g, '').trim()).trim();
         $('scSave').disabled = true;
+        if (g) { const l = await sb.from('snack_links').upsert({ owner: user.id, who_key: snKey(who), member_id: null, grp: g, name: who }).select().single(); if (fail(l)) { $('scSave').disabled = false; return; } snLinks = snLinks.filter(x => x.who_key !== l.data.who_key).concat(l.data); }
         const r = await sb.from('snack_entries').insert({ owner: user.id, kind: 'cashsale', entry_date: $('scD').value || today(), amount: a, qty: q, note: q + ' snack purchase' + (q > 1 ? 's' : '') + ' (cash)', who, receipt: '', source: 'manual' }).select().single();
         if (fail(r)) { $('scSave').disabled = false; return; }
         snacks = [r.data].concat(snacks); close(); toast('Saved ✓ ' + who); draw();
@@ -1772,7 +1776,7 @@
         '<div class="tabs" style="margin-top:0">' + terms.map(k => '<button type="button" class="chip' + (k === snTerm ? ' on' : '') + '" data-snt="' + k + '">' + termName(k) + '</button>').join('') + '</div>' +
         '<div class="stats"><div class="stat"><span>Money in</span><b style="color:var(--green)">' + money(st.inn) + '</b><small class="helper" style="display:block;margin:0">Cash App ' + money(st.saleAmt) + ' · cash ' + money(st.cashAmt) + '</small></div><div class="stat"><span>Spent on snacks</span><b style="color:var(--red)">' + money(st.out) + '</b><small class="helper" style="display:block;margin:0">' + st.buys.length + ' purchases</small></div><div class="stat"><span>' + (st.profit >= 0 ? 'Profit' : 'Behind') + '</span><b style="color:' + color(st.profit) + '">' + money(Math.abs(st.profit)) + '</b><small class="helper" style="display:block;margin:0">' + termName(snTerm) + '</small></div></div>' +
         (false ? '<p class="helper" style="margin:4px 0 0">🔒 ' + termName(snTerm) + ' was closed on ' + esc(fmtDate(closedInfo.closed_on)) + '. Anything dated after that counts toward ' + termName(snTerm + 1) + '. <button type="button" class="btn ghost small" id="snReopen">Reopen</button></p>' : '') +
-        '<div class="actions"><button type="button" class="btn" id="snBox">🪙 Count cash box</button><button type="button" class="btn ghost" id="snCash">💵 Add cash</button><button type="button" class="btn ghost" id="snStu">🧑‍🎓 Student cash purchase</button><button type="button" class="btn" id="snBuy">🛒 Add snack purchase</button><button type="button" class="btn ghost" id="snCa">📥 Cash App import</button><button type="button" class="btn ghost" id="snCsv">⬇ Download</button>' + '' + '</div>' +
+        '<div class="actions"><button type="button" class="btn" id="snBox">🪙 Count cash box</button><button type="button" class="btn ghost" id="snCash">💵 Add cash</button><button type="button" class="btn ghost" id="snStu">🧑‍🎓 Cash snack purchase</button><button type="button" class="btn" id="snBuy">🛒 Add snack purchase</button><button type="button" class="btn ghost" id="snCa">📥 Cash App import</button><button type="button" class="btn ghost" id="snCsv">⬇ Download</button>' + '' + '</div>' +
         '<div class="card"><h2>📊 Snack closet evaluation · ' + termName(snTerm) + '</h2>' + (notes.length ? '<ul style="margin:6px 0 0;padding-left:20px">' + notes.map(n => '<li style="margin:4px 0">' + n + '</li>').join('') + '</ul>' : '<p class="helper">No snack money recorded for this semester yet.</p>') + '</div>' +
         shelfCard(st) +
         itemsCard() +
