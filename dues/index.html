@@ -888,11 +888,43 @@
       if (!e.error) pEvents = e.data || []; if (!sh.error) pShifts = sh.data || []; if (!su.error) pSignups = su.data || []; if (!wl.error) pWait = wl.data || [];
     }
     const evWhen = e => fmtDate(e.on_date) + (e.start_time ? ' · ' + ampm(e.start_time) + (e.end_time ? '–' + ampm(e.end_time) : '') : '');
+    // No-shows: signed up for a shift that ended 30+ minutes ago and never checked in to that event
+    function pNoShows() {
+      const nowC = new Date().toLocaleString('sv-SE', { timeZone: 'America/Chicago' }).replace(' ', 'T').slice(0, 16);
+      const ended = (ev, sh) => { const [h, m] = String(sh && sh.end_time || '').split(':').map(Number); if (!ev || isNaN(h)) return false; const t = Math.min(h * 60 + m + 30, 1439); return ev.on_date + 'T' + String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0') < nowC; };
+      const out = [], seen = new Set();
+      pSignups.forEach(su => { const ev = pEvents.find(x => x.id === su.event_id), sh = pShifts.find(x => x.id === su.shift_id), k = su.event_id + su.member_id;
+        if (seen.has(k) || !ended(ev, sh) || pLog.some(l => l.event_id === su.event_id && l.member_id === su.member_id)) return;
+        seen.add(k); out.push({ su, ev, sh }); });
+      return out.sort((a, b) => b.ev.on_date.localeCompare(a.ev.on_date) || a.su.name.localeCompare(b.su.name));
+    }
+    const nsRow = (x, withEvent) => '<div class="pay" style="padding:4px 0"><span>' + (x.su.noshow_excused ? '<s style="opacity:.6">' : '') + '<b>' + esc(x.su.name) + '</b>' + (x.su.noshow_excused ? '</s> <small class="helper">✓ excused' + (x.su.excuse_note ? ': “' + esc(x.su.excuse_note) + '”' : '') + '</small>' : '') + '<br><small class="helper" style="margin:0">' + (withEvent ? esc(x.ev.name) + ' · ' + esc(fmtDate(x.ev.on_date)) + ' · ' : '') + (x.sh ? ampm(x.sh.start_time) + '–' + ampm(x.sh.end_time) + ' shift' : '') + '</small></span>' +
+      (x.su.noshow_excused ? '<button type="button" class="btn ghost small" data-nsun="' + x.su.id + '">Undo</button>' : '<button type="button" class="btn ghost small" data-nsok="' + x.su.id + '">Excuse</button>') + '</div>';
+    function wireNoShows(again) {
+      const ids = su => pSignups.filter(y => y.event_id === su.event_id && y.member_id === su.member_id).map(y => y.id);
+      const set = async (id, on) => { const su = pSignups.find(y => y.id === id); let note = '';
+        if (on) { note = prompt('Why is ' + su.name + ' excused? (only you see this)', 'Emailed, sick'); if (note === null) return; }
+        if (fail(await sb.from('dues_signups').update({ noshow_excused: on, excuse_note: (note || '').slice(0, 200) }).in('id', ids(su)))) return;
+        toast(on ? 'Excused ✓' : 'Excuse removed'); await loadEvents(); again(); };
+      document.querySelectorAll('[data-nsok]').forEach(b => b.onclick = () => set(b.dataset.nsok, true));
+      document.querySelectorAll('[data-nsun]').forEach(b => b.onclick = () => set(b.dataset.nsun, false));
+    }
+    function noShowReport() {
+      const all = pNoShows(), by = {};
+      all.forEach(x => { (by[x.su.member_id] = by[x.su.member_id] || []).push(x); });
+      const rows = Object.values(by).map(xs => ({ xs, open: xs.filter(x => !x.su.noshow_excused).length })).sort((a, b) => b.open - a.open || b.xs.length - a.xs.length || a.xs[0].su.name.localeCompare(b.xs[0].su.name));
+      open('<h2>🚫 No-shows by student</h2><p class="helper">Students who signed up for a shift and never checked in. Tap <b>Excuse</b> if they let you know (sick, emergency). Excused no-shows don\'t count and aren\'t emailed.</p>' +
+        (rows.length ? rows.map(r => { const m = members.find(x => x.id === r.xs[0].su.member_id);
+          return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(r.xs[0].su.name) + (m ? ' <small class="helper">L' + esc(m.lvl) + '</small>' : '') + '</b><span class="tag ' + (r.open ? 'unpaid' : 'paid') + '">' + r.open + ' no-show' + (r.open === 1 ? '' : 's') + (r.xs.length > r.open ? ' · ' + (r.xs.length - r.open) + ' excused' : '') + '</span></div>' + r.xs.map(x => nsRow(x, true)).join('') + '</div>'; }).join('') : '<p class="helper">No no-shows yet ✓</p>') +
+        '<div class="actions"><button type="button" class="btn ghost" id="nsX">Back</button></div>');
+      $('nsX').onclick = () => eventsPanel();
+      wireNoShows(noShowReport);
+    }
     async function eventsPanel() {
       await loadEvents();
       const acts = actsList();
       inTab('events')('<h2>📍 Events, sign-ups & check-in</h2><p class="helper">Students get a phone alert when you add an event (if they turned alerts on), and reminders the day before and an hour before their shift. Check-in opens 15 minutes before the start and closes 30 minutes after the end.</p>' +
-        '<div class="actions"><button type="button" class="btn ghost small" id="evOff">🧑‍🤝‍🧑 Officer link</button><button type="button" class="btn ghost small" id="evRep">📊 Hours report</button><button type="button" class="btn ghost small" id="evCsv">⬇ Hours spreadsheet</button></div>' +
+        '<div class="actions"><button type="button" class="btn ghost small" id="evNs">🚫 No-shows by student (' + pNoShows().filter(x => !x.su.noshow_excused).length + ')</button><button type="button" class="btn ghost small" id="evOff">🧑‍🤝‍🧑 Officer link</button><button type="button" class="btn ghost small" id="evRep">📊 Hours report</button><button type="button" class="btn ghost small" id="evCsv">⬇ Hours spreadsheet</button></div>' +
         '<details class="card" style="margin:8px 0"' + (pEvents.length ? '' : ' open') + '><summary style="cursor:pointer"><b>➕ New event</b></summary>' +
         '<label>Activity (sets points per hour)</label><select id="evAct" style="width:100%">' + acts.map(a => '<option value="' + esc(a.name) + '">' + esc(a.name) + ' — ' + Number(a.rate) + ' pt/hr</option>').join('') + '<option value="">Other…</option></select>' +
         '<div id="evOther" style="display:' + (acts.length ? 'none' : 'grid') + ';grid-template-columns:2fr 1fr;gap:6px;margin-top:6px"><input id="evName" placeholder="Event name"><input id="evRate" inputmode="decimal" value="0.1" aria-label="Points per hour"></div>' +
@@ -903,15 +935,16 @@
         '<div id="evShifts" hidden><p class="helper" style="margin:4px 0">Each shift: start, end, and how many students you need.</p><div style="display:grid;grid-template-columns:1fr 1fr 70px auto;gap:6px;font-size:.8rem;color:var(--muted)"><span>Starts</span><span>Ends</span><span>Students</span><span></span></div><div id="shRows">' + shRow('', '', 2) + '</div><div class="actions"><button type="button" class="btn ghost small" id="shAdd">➕ Another shift</button></div></div>' +
         '<div class="actions"><button type="button" class="btn" id="evMake">Create event</button></div></details>' +
         (pEvents.length ? pEvents.map(e => { const ins = pLog.filter(l => l.event_id === e.id), here = ins.filter(l => !l.time_out), shs = pShifts.filter(x => x.event_id === e.id), need = shs.reduce((t, x) => t + x.slots, 0), have = pSignups.filter(x => x.event_id === e.id).length;
-          const nowC = new Date().toLocaleString('sv-SE', { timeZone: 'America/Chicago' }).replace(' ', 'T').slice(0, 16), ended = x => { const [h, m] = String(x.end_time || '').split(':').map(Number); if (isNaN(h)) return false; const t = Math.min(h * 60 + m + 30, 1439); return e.on_date + 'T' + String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0') < nowC; };
-          const noShow = [...new Set(pSignups.filter(x => x.event_id === e.id && ended(shs.find(y => y.id === x.shift_id) || {}) && !ins.some(l => l.member_id === x.member_id)).map(x => x.name))].sort();
-          return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(e.name) + '</b><span class="tag ' + (e.open ? 'paid' : 'grad') + '">' + (e.open ? 'Check-in on' : 'Check-in off') + '</span></div><small class="helper" style="margin:0">' + esc(evWhen(e)) + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + Number(e.rate) + ' pt/hr' + (shs.length ? ' · <b>' + have + ' of ' + need + ' signed up</b>' : '') + ' · ' + ins.length + ' checked in' + (here.length ? ' (' + here.length + ' still here)' : '') + '</small>'  (noShow.length ? '<p style="margin:6px 0 0;color:var(--red);font-weight:600">🚫 No-shows (' + noShow.length + '): ' + esc(noShow.join(', ')) + '</p>' : '') +
+          const noShow = pNoShows().filter(x => x.su.event_id === e.id), nsOpen = noShow.filter(x => !x.su.noshow_excused);
+          return '<div class="card" style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(e.name) + '</b><span class="tag ' + (e.open ? 'paid' : 'grad') + '">' + (e.open ? 'Check-in on' : 'Check-in off') + '</span></div><small class="helper" style="margin:0">' + esc(evWhen(e)) + (e.location ? ' · ' + esc(e.location) : '') + ' · ' + Number(e.rate) + ' pt/hr' + (shs.length ? ' · <b>' + have + ' of ' + need + ' signed up</b>' : '') + ' · ' + ins.length + ' checked in' + (here.length ? ' (' + here.length + ' still here)' : '') + '</small>'  (noShow.length ? '<div style="margin:6px 0 0"><b style="color:var(--red)">🚫 No-shows (' + nsOpen.length + (noShow.length > nsOpen.length ? ' · ' + (noShow.length - nsOpen.length) + ' excused' : '') + ')</b>' + noShow.map(x => nsRow(x, false)).join('') + '</div>' : '') +
             '<div class="actions"><button type="button" class="btn small" data-evqr="' + e.id + '">🔳 QR & link</button><button type="button" class="btn ghost small" data-evmail="' + e.id + '">✉️ Email students</button><button type="button" class="btn ghost small" data-evlist="' + e.id + '">👥 Sign-ups & check-ins</button><button type="button" class="btn ghost small" data-evedit="' + e.id + '">✏️ Edit</button><button type="button" class="btn ghost small" data-evtog="' + e.id + '">' + (e.open ? 'Turn check-in off' : 'Turn check-in on') + '</button><button type="button" class="btn ghost small" data-evdel="' + e.id + '" aria-label="Delete event">🗑</button></div></div>'; }).join('') : '<p class="helper">No events yet.</p>') +
         '<div class="actions"><button type="button" class="btn ghost" id="evX">Back</button></div>');
       const wireSh = () => document.querySelectorAll('.shX').forEach(b => b.onclick = () => b.parentNode.remove());
       wireSh();
       if (mode === 'events') $('evX').hidden = true; else $('evX').onclick = () => pointsPanel();
       $('evOff').onclick = () => officerLink();
+      $('evNs').onclick = () => noShowReport();
+      wireNoShows(eventsPanel);
       $('evRep').onclick = () => hoursReport(false);
       $('evCsv').onclick = () => hoursReport(true);
       $('evAct').onchange = () => { $('evOther').style.display = $('evAct').value === '' ? 'grid' : 'none'; };
@@ -1437,11 +1470,15 @@
       }
       return null;
     }
-    let snacks = null, snTerm = null, snAll = false;
+    let snacks = null, snTerm = null, snAll = false, snLinks = [];
+    const snKey = t => String(t || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+    const memKey = n => snKey(String(n).split(',').slice(1).join(' ').replace(/\(.*?\)/g, '') + ' ' + String(n).split(',')[0].replace(/\(.*?\)/g, ''));
+    const snMember = who => { const k = snKey(who), l = snLinks.find(x => x.who_key === k); return l ? members.find(m => m.id === l.member_id) : members.filter(m => memKey(m.name) === k).sort((a, b) => b.active - a.active)[0]; };
     async function loadSnacks() {
       const out = []; let from = 0;
       for (;;) { const r = await sb.from('snack_entries').select('*').order('entry_date', { ascending: false }).range(from, from + 999); if (r.error) { toast(r.error.message); break; } out.push(...r.data); if (r.data.length < 1000) break; from += 1000; }
       snacks = out;
+      const l = await sb.from('snack_links').select('*'); if (!l.error) snLinks = l.data || [];
     }
     function cashImport() {
       open('<h2>📥 Import from Cash App</h2><p class="helper">In Cash App, go to Activity → Statements → Export CSV, then choose that file here. One upload does both:<br>• <b>Dues</b> (notes like "dues", "SNA" or "Level 2") go to students.<br>• <b>Snacks</b> (snack sales, Cash App payments to you for buying snacks, and cash you deposit into the Cash App) go to the 🍪 Snacks tab. Store card purchases are for other supplies and aren\'t counted.<br>Anything already recorded is skipped, and you check everything before it saves.</p>' +
@@ -1656,13 +1693,32 @@
       const qty = sales.reduce((t, x) => t + (Number(x.qty) || 1), 0);
       return { sales, cash, buys, qty, saleAmt: S(sales), cashAmt: S(cash), inn, out, profit: Math.round((inn - out) * 100) / 100 };
     }
+    function studentCashForm() {
+      open('<h2>🧑‍🎓 Student cash purchase</h2><p class="helper">Records cash a student paid for snacks, so it shows on their snack list and the leaderboard. It doesn\'t add to the closet money (count the cash box for that).</p>' +
+        '<label>Student<select id="scM" style="width:100%"><option value="">Pick student…</option>' + members.filter(m => m.active).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')</option>').join('') + '</select></label>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Date<input id="scD" type="date" value="' + today() + '"></label><label>Snacks<input id="scQ" inputmode="numeric" value="1"></label><label>Amount $<input id="scA" inputmode="decimal" placeholder="1.00"></label></div>' +
+        '<div class="actions"><button type="button" class="btn" id="scSave">Save</button><button type="button" class="btn ghost" id="scX">Cancel</button></div>');
+      $('scX').onclick = close;
+      $('scSave').onclick = async () => {
+        const m = members.find(x => x.id === $('scM').value), q = Math.max(1, Math.round(Number($('scQ').value) || 1)), a = Math.round(Number($('scA').value) * 100) / 100;
+        if (!m || !(a > 0)) { toast('Pick the student and the amount'); return; }
+        const who = (m.name.split(',').slice(1).join(' ').replace(/\(.*?\)/g, '').trim() + ' ' + m.name.split(',')[0].replace(/\(.*?\)/g, '').trim()).trim();
+        $('scSave').disabled = true;
+        const r = await sb.from('snack_entries').insert({ owner: user.id, kind: 'cashsale', entry_date: $('scD').value || today(), amount: a, qty: q, note: q + ' snack purchase' + (q > 1 ? 's' : '') + ' (cash)', who, receipt: '', source: 'manual' }).select().single();
+        if (fail(r)) { $('scSave').disabled = false; return; }
+        snacks = [r.data].concat(snacks); close(); toast('Saved ✓ ' + who); draw();
+      };
+    }
     function drawSnacks() {
       $('sub').textContent = (settings.org || 'Student Nurses Association') + ' · Snack closet';
       if (snacks === null) { $('view').innerHTML = '<p class="helper">Loading snack money…</p>'; wireModes(); loadSnacks().then(() => { if (mode === 'snacks') draw(); }); return; }
       const terms = [...new Set(snacks.map(x => termOfEntry(x.entry_date)).concat([openTerm()]))].sort((a, b) => b - a);
       if (snTerm === null || !terms.includes(snTerm)) snTerm = openTerm();
       const closedInfo = snClosed()[snTerm];
-      const xs = snacks.filter(x => termOfEntry(x.entry_date) === snTerm), st = snackStats(xs), ys = xs.filter(x => x.kind !== 'sale');
+      const xs = snacks.filter(x => termOfEntry(x.entry_date) === snTerm), st = snackStats(xs), ys = xs.filter(x => x.kind !== 'sale' && x.kind !== 'cashsale');
+      const stuCash = xs.filter(x => x.kind === 'cashsale');
+      const unk = {}; xs.filter(x => (x.kind === 'sale' || x.kind === 'cashsale') && x.who && !snMember(x.who)).forEach(x => { unk[x.who] = (unk[x.who] || 0) + (Number(x.qty) || 1); });
+      const unkList = Object.entries(unk).sort((a, b) => b[1] - a[1]);
       const prev = snackStats(snacks.filter(x => termOfEntry(x.entry_date) === snTerm - 1));
       const color = v => v >= 0 ? 'var(--green)' : 'var(--red)';
       // monthly bars
@@ -1689,7 +1745,7 @@
         '<div class="tabs" style="margin-top:0">' + terms.map(k => '<button type="button" class="chip' + (k === snTerm ? ' on' : '') + '" data-snt="' + k + '">' + termName(k) + '</button>').join('') + '</div>' +
         '<div class="stats"><div class="stat"><span>Money in</span><b style="color:var(--green)">' + money(st.inn) + '</b><small class="helper" style="display:block;margin:0">Cash App ' + money(st.saleAmt) + ' · cash ' + money(st.cashAmt) + '</small></div><div class="stat"><span>Spent on snacks</span><b style="color:var(--red)">' + money(st.out) + '</b><small class="helper" style="display:block;margin:0">' + st.buys.length + ' purchases</small></div><div class="stat"><span>' + (st.profit >= 0 ? 'Profit' : 'Behind') + '</span><b style="color:' + color(st.profit) + '">' + money(Math.abs(st.profit)) + '</b><small class="helper" style="display:block;margin:0">' + termName(snTerm) + '</small></div></div>' +
         (closedInfo ? '<p class="helper" style="margin:4px 0 0">🔒 ' + termName(snTerm) + ' was closed on ' + esc(fmtDate(closedInfo.closed_on)) + '. Anything dated after that counts toward ' + termName(snTerm + 1) + '. <button type="button" class="btn ghost small" id="snReopen">Reopen</button></p>' : '') +
-        '<div class="actions"><button type="button" class="btn" id="snBox">🪙 Count cash box</button><button type="button" class="btn ghost" id="snCash">💵 Add cash</button><button type="button" class="btn" id="snBuy">🛒 Add snack purchase</button><button type="button" class="btn ghost" id="snCa">📥 Cash App import</button><button type="button" class="btn ghost" id="snCsv">⬇ Download</button>' + (!closedInfo && snTerm === openTerm() ? '<button type="button" class="btn ghost" id="snClose">🏁 End of semester</button>' : '') + '</div>' +
+        '<div class="actions"><button type="button" class="btn" id="snBox">🪙 Count cash box</button><button type="button" class="btn ghost" id="snCash">💵 Add cash</button><button type="button" class="btn ghost" id="snStu">🧑‍🎓 Student cash purchase</button><button type="button" class="btn" id="snBuy">🛒 Add snack purchase</button><button type="button" class="btn ghost" id="snCa">📥 Cash App import</button><button type="button" class="btn ghost" id="snCsv">⬇ Download</button>' + (!closedInfo && snTerm === openTerm() ? '<button type="button" class="btn ghost" id="snClose">🏁 End of semester</button>' : '') + '</div>' +
         '<div class="card"><h2>📊 Snack closet evaluation · ' + termName(snTerm) + '</h2>' + (notes.length ? '<ul style="margin:6px 0 0;padding-left:20px">' + notes.map(n => '<li style="margin:4px 0">' + n + '</li>').join('') + '</ul>' : '<p class="helper">No snack money recorded for this semester yet.</p>') + '</div>' +
         shelfCard(st) +
         itemsCard() +
@@ -1697,6 +1753,10 @@
           '<div style="margin-top:8px">' + mData.map(m => '<div class="pay"><span>' + new Date(m.mo + '-15T12:00').toLocaleDateString([], { month: 'long', year: 'numeric' }) + '</span><span>in ' + money(m.inn) + ' · spent ' + money(m.out) + ' · <b style="color:' + color(m.inn - m.out) + '">' + (m.inn - m.out >= 0 ? '+' : '−') + money(Math.abs(m.inn - m.out)) + '</b></span></div>').join('') + '</div></div>' : '') +
         (top.length ? '<div class="card"><h2>🏆 Snack leaderboard · ' + termName(snTerm) + '</h2>' + top.map(([n, a], i) => '<div class="pay"><span>' + (['🥇', '🥈', '🥉'][i] || (i + 1) + '.') + ' ' + esc(n) + '</span><b>' + money(a) + '</b></div>').join('') + '</div>' : '') +
 
+        '<div class="card"><h2>🧑‍🎓 Student cash purchases · ' + termName(snTerm) + ' (' + stuCash.length + ')</h2><p class="helper" style="margin:0 0 6px">Cash a student paid you for snacks, so it shows on their snack list and the student leaderboard. These don\'t change the money totals above — count the cash box for that.</p>' +
+          (stuCash.length ? stuCash.map(x => '<div class="pay"><span>💵 ' + esc(fmtDate(x.entry_date)) + ' · <b>' + esc(x.who) + '</b><br><small class="helper" style="margin:0">' + (Number(x.qty) || 1) + ' snack' + ((Number(x.qty) || 1) > 1 ? 's' : '') + '</small></span><span style="display:flex;gap:6px;align-items:center"><b>' + money(x.amount) + '</b><button type="button" class="btn ghost small" data-sndel="' + x.id + '" aria-label="Delete">🗑</button></span></div>').join('') : '<p class="helper">None yet. Tap 🧑‍🎓 Student cash purchase to add one.</p>') + '</div>' +
+        (unkList.length ? '<div class="card"><h2>🔗 Snack buyers not matched to the SNA list (' + unkList.length + ')</h2><p class="helper" style="margin:0 0 6px">The name on their Cash App doesn\'t match anyone on your list, so their snacks don\'t show for them yet. Pick who it is once and future imports match automatically.</p>' +
+          unkList.map(([w, n]) => '<div class="pay"><span><b>' + esc(w) + '</b><br><small class="helper" style="margin:0">' + n + ' snack' + (n > 1 ? 's' : '') + '</small></span><select data-snlink="' + esc(w) + '" style="max-width:55%"><option value="">Pick student…</option>' + members.filter(m => m.active).map(m => '<option value="' + m.id + '">' + esc(m.name) + ' (L' + m.lvl + ')</option>').join('') + '</select></div>').join('') + '</div>' : '') +
         '<div class="card"><h2>Every semester</h2>' + terms.slice().reverse().map(k => { const s = snackStats(snacks.filter(x => termOfEntry(x.entry_date) === k)); return '<div class="pay"><span>' + termName(k) + (snClosed()[k] ? ' <small class="helper">🔒 closed ' + esc(fmtDate(snClosed()[k].closed_on)) + '</small>' : (k === openTerm() ? ' <small class="helper">· open</small>' : '')) + '</span><span>in ' + money(s.inn) + ' · spent ' + money(s.out) + ' · <b style="color:' + color(s.profit) + '">' + (s.profit >= 0 ? '+' : '−') + money(Math.abs(s.profit)) + '</b></span></div>'; }).join('') + '</div>' +
         '<div class="lvlhead"><h3>Restocks &amp; cash · ' + termName(snTerm) + '</h3><small>' + ys.length + '</small></div><div class="card" style="padding:4px 12px;margin-top:0">' +
           (ys.length ? ys.slice(0, snAll ? 2000 : 40).map(x => '<div class="pay"><span>' + (x.kind === 'sale' ? '🍪' : x.kind === 'cash' ? '💵' : '🛒') + ' ' + esc(fmtDate(x.entry_date)) + ' · ' + esc(x.who || (x.kind === 'cash' ? 'Cash deposit' : x.kind === 'expense' ? 'Snack purchase' : '')) + (x.note ? '<br><small class="helper">' + esc(x.note) + '</small>' : '') + '</span><span style="display:flex;gap:6px;align-items:center"><b style="color:' + (x.kind === 'expense' ? 'var(--red)' : 'var(--green)') + '">' + (x.kind === 'expense' ? '−' : '+') + money(x.amount) + '</b><button type="button" class="btn ghost small" data-sndel="' + x.id + '" aria-label="Delete">✕</button></span></div>').join('') + (ys.length > 40 && !snAll ? '<div class="actions"><button type="button" class="btn ghost small" id="snMore">Show all ' + ys.length + '</button></div>' : '') : '<p class="helper">No restocks or cash yet.</p>') + '</div><p class="helper">Individual snack payments aren\'t kept — only each student\'s monthly total, for the totals and the leaderboard.</p>';
@@ -1710,6 +1770,10 @@
       });
       wireItems();
       $('snCash').onclick = () => snackForm('cash');
+      $('snStu').onclick = studentCashForm;
+      document.querySelectorAll('[data-snlink]').forEach(s => s.onchange = async () => { if (!s.value) return; s.disabled = true;
+        const r = await sb.from('snack_links').upsert({ owner: user.id, who_key: snKey(s.dataset.snlink), member_id: s.value }).select().single();
+        if (fail(r)) { s.disabled = false; return; } snLinks = snLinks.filter(x => x.who_key !== r.data.who_key).concat(r.data); toast('Linked ✓'); draw(); });
       $('snBox').onclick = cashBox;
       $('snBuy').onclick = () => snackForm('expense');
       $('snCa').onclick = cashImport;
@@ -1721,7 +1785,7 @@
         settings.snack_closed = c; draw(); toast(termName(snTerm) + ' reopened');
       };
       $('snCsv').onclick = () => {
-        const lines = [['Date', 'Type', 'Amount', 'From / store', 'Note', 'Cash App ID']].concat(snacks.slice().sort((a, b) => a.entry_date.localeCompare(b.entry_date)).map(x => [x.entry_date, x.kind === 'sale' ? 'Cash App sale' : x.kind === 'cash' ? 'Cash deposit' : 'Snack purchase', (x.kind === 'expense' ? -1 : 1) * Number(x.amount), x.who, x.note, x.receipt]));
+        const lines = [['Date', 'Type', 'Amount', 'From / store', 'Note', 'Cash App ID']].concat(snacks.slice().sort((a, b) => a.entry_date.localeCompare(b.entry_date)).map(x => [x.entry_date, x.kind === 'sale' ? 'Cash App sale' : x.kind === 'cashsale' ? 'Student cash purchase (not in totals)' : x.kind === 'cash' ? 'Cash deposit' : 'Snack purchase', (x.kind === 'expense' ? -1 : 1) * Number(x.amount), x.who, x.note, x.receipt]));
         sendFile('SNA snack closet money.csv', lines.map(csvLine).join('\n'));
       };
     }
