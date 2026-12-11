@@ -17,6 +17,7 @@ window.BOOTH_CONFIG = {
   autoRent: false,                        // rent already comes from the worksheet lines
   mileageFromJan: true,                   // fill scheduled trips from January 1
   recipeCards: true,                      // show the Print recipe cards button
+  teaCount: true,                         // show Tea packet count (tea-count.html) in More
   setup: false,                           // no welcome setup needed
   booths: [
     { code: 'L19', name: 'Squishies', rent: 80 },
