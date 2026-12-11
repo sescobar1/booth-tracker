@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#e6197d">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Tea packet count</title>
+<meta name="claude:search" content="A phone-friendly tally sheet for counting loaded tea drink packets on a store shelf. Each flavor has big plus and minus buttons, shows how many were ordered, and flags shortages or extras. Includes search, filters, running totals, an add-a-flavor box and a copy-results button. Like an inventory clicker or stock-take checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: cheerful, quick, made for one thumb in a busy shop
+   IDEA: a tea-shop punch card / shelf tally clicker
+   PICTURE: the live tally list itself, with a big running total
+   COLOUR and TYPE: hot pink lead, teal support, sunny yellow accent; Fredoka + Nunito
+   LAYOUT: sticky total bar, search, then one column of big flavor rows */
+:root{color-scheme:light dark;--bg:light-dark(#fff7fb,#1a0f16);--card:light-dark(#ffffff,#2a1823);--ink:light-dark(#2b1022,#fbe9f3);--mute:light-dark(#7a5a6c,#c9a9bb);--pink:#e6197d;--pinkd:light-dark(#c01068,#ff4fa3);--teal:light-dark(#0e8f8b,#38d1cb);--sun:#ffd23f;--line:light-dark(#f3d3e4,#43283a);--ok:light-dark(#0e8f8b,#38d1cb);--low:light-dark(#c62828,#ff7a7a);--hi:light-dark(#b26a00,#ffc04d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:Fredoka,Nunito,sans-serif}
+button,input{font:inherit;color:inherit}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{position:sticky;top:0;z-index:5;background:var(--pink);color:#fff;padding:12px max(4vw,14px) 14px;box-shadow:0 4px 14px rgb(0 0 0/.15)}
+.top h1{margin:0;font-size:22px;font-weight:600;line-height:1.1}
+.back{display:inline-flex;align-items:center;min-height:32px;color:#fff;font-weight:700;font-size:14px;text-decoration:none;opacity:.92;margin-bottom:4px}
+.top{padding-top:max(10px,env(safe-area-inset-top))}
+.stats{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+.stat{flex:1 1 0;background:rgb(255 255 255/.16);border-radius:14px;padding:8px 10px}
+.stat b{display:block;font-family:Fredoka,sans-serif;font-size:clamp(24px,7vw,32px);line-height:1;font-weight:600}
+.stat span{font-size:13px;opacity:.92}
+.bar{height:8px;background:rgb(255 255 255/.25);border-radius:9px;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--sun);border-radius:9px;transition:width .3s}
+</style>
+<header class="top">
+  <a class="back" href="./">‹ Booth Tracker</a>
+  <h1>Tea packet count</h1>
+  <div class="stats">
+    <div class="stat"><b id="sCounted">0</b><span>counted</span></div>
+    <div class="stat"><b id="sOrdered">0</b><span>ordered</span></div>
+    <div class="stat"><b id="sDone">0/0</b><span>flavors done</span></div>
+  </div>
+  <div class="bar"><i id="prog"></i></div>
+</header>
+
+<style>
+.tools{padding:14px max(4vw,14px) 6px;max-width:760px;margin:0 auto}
+.search{width:100%;height:48px;border-radius:24px;border:2px solid var(--line);background:var(--card);padding:0 18px;font-size:16px}
+.chips{display:flex;gap:8px;margin-top:10px;overflow-x:auto;padding-bottom:4px}
+.chip{flex:none;height:38px;padding:0 14px;border-radius:19px;border:2px solid var(--line);background:var(--card);font-weight:700;font-size:14px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:#fff}
+</style>
+<section class="tools">
+  <input id="q" class="search" type="search" placeholder="Find a flavor…" autocomplete="off">
+  <div class="chips" id="chips">
+    <button class="chip" data-f="all" aria-pressed="true">All</button>
+    <button class="chip" data-f="todo" aria-pressed="false">Not counted</button>
+    <button class="chip" data-f="short" aria-pressed="false">Short</button>
+    <button class="chip" data-f="extra" aria-pressed="false">Extra</button>
+    <button class="chip" data-f="match" aria-pressed="false">Matches</button>
+  </div>
+</section>
+
+<style>
+.list{list-style:none;margin:0 auto;padding:6px max(4vw,14px) 20px;max-width:760px;display:grid;gap:10px}
+.row{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:10px 10px 10px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.row.done{border-color:var(--teal)}
+.name{font-weight:700;font-size:17px;line-height:1.2}
+.meta{font-size:13px;color:var(--mute)}
+.diff{font-size:13px;font-weight:700;white-space:nowrap}
+.diff.ok{color:var(--ok)}.diff.low{color:var(--low)}.diff.hi{color:var(--hi)}
+.ctr{display:flex;align-items:center;gap:6px}
+.ctr button{width:48px;height:48px;border-radius:50%;border:0;font-size:26px;font-weight:700;cursor:pointer;line-height:1;touch-action:manipulation}
+.minus{background:light-dark(#f6e3ee,#3d2533)}
+.plus{background:var(--pink);color:#fff}
+.plus:active,.minus:active{transform:scale(.92)}
+.ctr input{width:56px;height:48px;text-align:center;border:2px solid var(--line);border-radius:12px;background:transparent;font-family:Fredoka,sans-serif;font-size:22px;font-weight:600}
+.empty{text-align:center;color:var(--mute);padding:30px 10px}
+</style>
+<ul class="list" id="list"></ul>
+
+<style>
+.foot{max-width:760px;margin:0 auto;padding:0 max(4vw,14px) 40px;display:grid;gap:14px}
+.box{background:var(--card);border:2px dashed var(--line);border-radius:18px;padding:14px}
+.box h2{margin:0 0 8px;font-size:18px;font-weight:600}
+.addf{display:flex;gap:8px;flex-wrap:wrap}
+.addf input{flex:1 1 180px;height:46px;border-radius:12px;border:2px solid var(--line);background:transparent;padding:0 12px;font-size:16px}
+.btn{height:46px;padding:0 18px;border-radius:23px;border:0;background:var(--teal);color:#fff;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;border:2px solid var(--line);color:var(--ink)}
+.btn.warn{background:var(--low)}
+.acts{display:flex;gap:10px;flex-wrap:wrap}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+#out{width:100%;min-height:120px;margin-top:10px;border-radius:12px;border:2px solid var(--line);background:transparent;padding:10px;font:13px/1.4 ui-monospace,monospace;display:none}
+.confirm{display:none;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.confirm.on{display:flex}
+</style>
+<section class="foot">
+  <div class="box">
+    <h2>Found a flavor that isn't listed?</h2>
+    <p class="note" style="margin:0 0 10px">Handy for the random March packs. It's added with 0 ordered.</p>
+    <form class="addf" id="addForm">
+      <input id="newName" placeholder="Flavor name" autocomplete="off">
+      <button class="btn" type="submit">Add flavor</button>
+    </form>
+  </div>
+  <div class="box">
+    <h2>When you're done</h2>
+    <div class="acts">
+      <button class="btn" id="copyBtn" type="button">Copy results</button>
+      <button class="btn alt" id="resetBtn" type="button">Start over</button>
+    </div>
+    <div class="confirm" id="confirm"><span>Clear every count?</span><button class="btn warn" id="yesReset" type="button">Yes, clear</button><button class="btn alt" id="noReset" type="button">Keep them</button></div>
+    <textarea id="out" readonly></textarea>
+    <p class="note" id="msg">Counts save on this phone as you tap, so you can close the page and come back.</p>
+  </div>
+</section>
+
+<script>
+{
+const BASE=[["Peach Ring","Candy Line",15],["Ring Pop","Loaded tea mix",10],["Fruit Roll Up","Loaded tea mix",5],["Nerds Cluster","Loaded tea mix",5],["Island Babe","Loaded tea mix",10],["Mermaid Lemonade","Loaded tea mix",10],["Summer Crush","Loaded tea mix",10],["Tiki Twist","Loaded tea mix",10],["Pretty in Pink","Loaded tea mix",5],["Rainbow Wave","Loaded tea mix",10],["Tigersblood","Loaded tea mix",7],["Frostbite","Loaded tea mix",10],["Banana Express","Loaded tea mix",10],["Bonfire","Loaded tea mix",5],["Candy Corn","Loaded tea mix",5],["Crisp Apple Queen","Loaded tea mix",5],["Jolly Ranchers","Loaded tea mix",10],["Blush Rush","Loaded tea mix",10],["Friday Night Lights","Loaded tea mix",5],["Ocean Water","Loaded tea mix",5],["Mom Fuel","Mother's Day",5],["Queen Energy","Mother's Day",5],["Sugar Plum","Christmas",5],["Lil Whoo","Christmas",5],["The Mean One","Christmas",5],["Elf Punch","Christmas",5],["Elfie","Christmas",5],["Warhead","Candy Line",5],["Gummy Bear","Candy Line",5],["Cotton Candy Crush","Berry Sweet",5],["Hot Girl Summer","Berry Sweet",5],["Sweet Escape","Berry Sweet",5],["Liquid Chaos","Loaded Water",5],["Oceanside","Loaded Water",5],["Aqua","Loaded Water",5],["Life's a Peach","Loaded tea mix",5],["Main Squeeze","Loaded tea mix",5],["Pink Lady","Loaded tea mix",5],["Sunshine","Loaded tea mix",5],["Squeeze the Day","Loaded tea mix",5],["Rainbow","Loaded tea mix",5],["Dragon Sunset","Loaded tea mix",5],["Blow Pop","Loaded tea mix",5],["Patriotic","Loaded tea mix",3],["Random – Summer menu (Mar 13)","Summer",40],["Random – Candy Line (Mar 13)","Candy Line",40]];
+const KEY="teaCount.v1";
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let items=BASE.map(([n,l,o])=>({n,l,o,c:null}));
+let filter="all";
+try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s){for(const it of items){if(s.counts&&s.counts[it.n]!=null)it.c=s.counts[it.n]}for(const x of (s.extra||[]))if(!items.some(i=>i.n===x.n))items.push({n:x.n,l:"Added in store",o:0,c:x.c})}}catch(e){}
+const save=()=>{try{const counts={};items.forEach(i=>{if(i.c!=null)counts[i.n]=i.c});localStorage.setItem(KEY,JSON.stringify({counts,extra:items.filter(i=>i.l==="Added in store").map(i=>({n:i.n,c:i.c}))}))}catch(e){}};
+const list=document.getElementById("list"),q=document.getElementById("q");
+const diffOf=i=>i.c==null?null:i.c-i.o;
+const diffHtml=i=>{const d=diffOf(i);if(d===null)return'<span class="diff" style="color:var(--mute)">not counted</span>';if(d===0)return'<span class="diff ok">✓ matches</span>';return d<0?`<span class="diff low">${-d} short</span>`:`<span class="diff hi">${d} extra</span>`};
+function pass(i){const t=q.value.trim().toLowerCase();if(t&&!i.n.toLowerCase().includes(t)&&!i.l.toLowerCase().includes(t))return false;const d=diffOf(i);
+ if(filter==="todo")return d===null;if(filter==="short")return d!==null&&d<0;if(filter==="extra")return d!==null&&d>0;if(filter==="match")return d===0;return true}
+function render(){
+ const shown=items.map((it,ix)=>({it,ix})).filter(x=>pass(x.it)).sort((a,b)=>a.it.n.localeCompare(b.it.n));
+ list.innerHTML=shown.length?shown.map(({it,ix})=>`<li class="row${it.c!=null?" done":""}" data-i="${ix}">
+  <div><div class="name">${esc(it.n)}</div><div class="meta">${esc(it.l)} · ordered ${it.o}</div>${diffHtml(it)}</div>
+  <div class="ctr"><button class="minus" data-a="-" aria-label="One less ${esc(it.n)}">−</button><input inputmode="numeric" pattern="[0-9]*" aria-label="Count for ${esc(it.n)}" value="${it.c??""}" placeholder="–"><button class="plus" data-a="+" aria-label="One more ${esc(it.n)}">+</button></div></li>`).join(""):'<li class="empty">No flavors match.</li>';
+ stats()}
+function stats(){const counted=items.reduce((s,i)=>s+(i.c||0),0),ordered=items.reduce((s,i)=>s+i.o,0),done=items.filter(i=>i.c!=null).length;
+ document.getElementById("sCounted").textContent=counted;document.getElementById("sOrdered").textContent=ordered;
+ document.getElementById("sDone").textContent=done+"/"+items.length;document.getElementById("prog").style.width=(items.length?done/items.length*100:0)+"%"}
+function updateRow(li,it){li.classList.toggle("done",it.c!=null);li.querySelector("input").value=it.c??"";li.querySelector(".diff").outerHTML=diffHtml(it);stats();save()}
+list.addEventListener("click",e=>{const b=e.target.closest("button[data-a]");if(!b)return;const li=b.closest("li"),it=items[+li.dataset.i];
+ it.c=b.dataset.a==="+"?(it.c??0)+1:Math.max(0,(it.c??0)-1);updateRow(li,it)});
+list.addEventListener("change",e=>{if(e.target.tagName!=="INPUT")return;const li=e.target.closest("li"),it=items[+li.dataset.i];const v=e.target.value.trim();
+ it.c=v===""?null:Math.max(0,parseInt(v,10)||0);updateRow(li,it)});
+list.addEventListener("focusin",e=>{if(e.target.tagName==="INPUT")e.target.select()});
+q.addEventListener("input",render);
+document.getElementById("chips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(!b)return;filter=b.dataset.f;
+ document.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed",c===b?"true":"false"));render()});
+document.getElementById("addForm").addEventListener("submit",e=>{e.preventDefault();const inp=document.getElementById("newName"),n=inp.value.trim();if(!n)return;
+ if(!items.some(i=>i.n.toLowerCase()===n.toLowerCase()))items.push({n,l:"Added in store",o:0,c:0});inp.value="";q.value=n;filter="all";
+ document.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed",c.dataset.f==="all"?"true":"false"));save();render()});
+const out=document.getElementById("out"),msg=document.getElementById("msg");
+document.getElementById("copyBtn").addEventListener("click",async()=>{
+ const rows=[...items].sort((a,b)=>a.n.localeCompare(b.n)).map(i=>{const d=diffOf(i);return[i.n,i.o,i.c??"",d===null?"":d].join("\t")});
+ const text=["Flavor\tOrdered\tCounted\tDifference",...rows].join("\n");out.value=text;out.style.display="block";
+ try{await navigator.clipboard.writeText(text);msg.textContent="Copied. Paste it into your Tea count sheet, a note, or a message."}
+ catch(e){out.select();msg.textContent="Select the text above and copy it."}});
+const conf=document.getElementById("confirm");
+document.getElementById("resetBtn").addEventListener("click",()=>conf.classList.add("on"));
+document.getElementById("noReset").addEventListener("click",()=>conf.classList.remove("on"));
+document.getElementById("yesReset").addEventListener("click",()=>{items=items.filter(i=>i.l!=="Added in store");items.forEach(i=>i.c=null);conf.classList.remove("on");save();render()});
+render();
+}
+</script>
+</body>
+</html>
