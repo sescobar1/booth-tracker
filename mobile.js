@@ -3,6 +3,17 @@
 (function () {
   const $ = id => document.getElementById(id);
   const CFG = window.BOOTH_CONFIG || {};
+  // Computer view: a "Tea count" tab in the top menu (phones use More → Tea packet count).
+  if (CFG.teaCount) {
+    const topNav = document.querySelector('.top-nav');
+    if (topNav && !topNav.querySelector('.tea-nav')) {
+      const teaBtn = document.createElement('button');
+      teaBtn.type = 'button'; teaBtn.className = 'tea-nav'; teaBtn.textContent = 'Tea count';
+      teaBtn.addEventListener('click', () => { location.href = 'tea-count.html'; });
+      const cookiesBtn = topNav.querySelector('[data-page="cookies"]');
+      cookiesBtn ? cookiesBtn.after(teaBtn) : topNav.appendChild(teaBtn);
+    }
+  }
   const RENT = Object.fromEntries(BOOTH_LIST.map(b => [b.code, Number(b.rent) || 0]));
   const RENT_TOTAL = Object.values(RENT).reduce((a, b) => a + b, 0);
   const DAY = 864e5;
