@@ -54,6 +54,23 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-of
 </header>
 
 <style>
+.orders{max-width:760px;margin:0 auto;padding:14px max(4vw,14px) 0;display:grid;gap:10px}
+.ord{background:var(--card);border:2px solid var(--sun);border-radius:18px;padding:14px}
+.ord.alldone{border-color:var(--teal)}
+.ord h2{margin:0;font-size:18px;font-weight:600}
+.ord .osub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+.oi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.oi .on{font-weight:700;font-size:16px;line-height:1.2}
+.oi .om{font-size:13px;color:var(--mute)}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:9px;padding:1px 8px;margin-left:4px;vertical-align:1px;background:light-dark(#fff1c2,#4a3a00);color:light-dark(#7a5500,#ffd23f)}
+.tag.in{background:light-dark(#d9f3f2,#0f3d3b);color:var(--teal)}
+.arr{height:44px;padding:0 16px;border-radius:22px;border:0;background:var(--teal);color:#fff;font-weight:700;cursor:pointer;white-space:nowrap}
+.undo{border:0;background:none;color:var(--mute);text-decoration:underline;font-size:13px;cursor:pointer;padding:6px}
+.oacts{display:flex;justify-content:flex-end;padding-top:8px;border-top:1px solid var(--line)}
+</style>
+<section class="orders" id="orders"></section>
+
+<style>
 .tools{padding:14px max(4vw,14px) 6px;max-width:760px;margin:0 auto}
 .search{width:100%;height:48px;border-radius:24px;border:2px solid var(--line);background:var(--card);padding:0 18px;font-size:16px}
 .chips{display:flex;gap:8px;margin-top:10px;overflow-x:auto;padding-bottom:4px}
@@ -136,9 +153,9 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-of
 const BASE=[["Peach Ring","Candy Line",15],["Ring Pop","Loaded tea mix",10],["Fruit Roll Up","Loaded tea mix",5],["Nerds Cluster","Loaded tea mix",5],["Island Babe","Loaded tea mix",10],["Mermaid Lemonade","Loaded tea mix",10],["Summer Crush","Loaded tea mix",10],["Tiki Twist","Loaded tea mix",10],["Pretty in Pink","Loaded tea mix",5],["Rainbow Wave","Loaded tea mix",10],["Tigersblood","Loaded tea mix",7],["Frostbite","Loaded tea mix",10],["Banana Express","Loaded tea mix",10],["Bonfire","Loaded tea mix",5],["Candy Corn","Loaded tea mix",5],["Crisp Apple Queen","Loaded tea mix",5],["Jolly Ranchers","Loaded tea mix",10],["Blush Rush","Loaded tea mix",10],["Friday Night Lights","Loaded tea mix",5],["Ocean Water","Loaded tea mix",5],["Mom Fuel","Mother's Day",5],["Queen Energy","Mother's Day",5],["Sugar Plum","Christmas",5],["Lil Whoo","Christmas",5],["The Mean One","Christmas",5],["Elf Punch","Christmas",5],["Elfie","Christmas",5],["Warhead","Candy Line",5],["Gummy Bear","Candy Line",5],["Cotton Candy Crush","Berry Sweet",5],["Hot Girl Summer","Berry Sweet",5],["Sweet Escape","Berry Sweet",5],["Liquid Chaos","Loaded Water",5],["Oceanside","Loaded Water",5],["Aqua","Loaded Water",5],["Life's a Peach","Loaded tea mix",5],["Main Squeeze","Loaded tea mix",5],["Pink Lady","Loaded tea mix",5],["Sunshine","Loaded tea mix",5],["Squeeze the Day","Loaded tea mix",5],["Rainbow","Loaded tea mix",5],["Dragon Sunset","Loaded tea mix",5],["Blow Pop","Loaded tea mix",5],["Patriotic","Loaded tea mix",3]];
 const KEY="teaCount.v1";
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let items=BASE.map(([n,l,o])=>({n,l,o,c:null}));
+let items=BASE.map(([n,l,o])=>({n,l,o,o0:o,c:null}));
 let filter="all";
-try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s){for(const it of items){if(s.counts&&s.counts[it.n]!=null)it.c=s.counts[it.n]}for(const x of (s.extra||[]))if(!items.some(i=>i.n===x.n))items.push({n:x.n,l:"Added in store",o:0,c:x.c})}}catch(e){}
+try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s){for(const it of items){if(s.counts&&s.counts[it.n]!=null)it.c=s.counts[it.n]}for(const x of (s.extra||[]))if(!items.some(i=>i.n===x.n))items.push({n:x.n,l:"Added in store",o:0,o0:0,c:x.c})}}catch(e){}
 const save=()=>{try{const counts={};items.forEach(i=>{if(i.c!=null)counts[i.n]=i.c});localStorage.setItem(KEY,JSON.stringify({counts,extra:items.filter(i=>i.l==="Added in store").map(i=>({n:i.n,c:i.c}))}))}catch(e){}};
 const list=document.getElementById("list"),q=document.getElementById("q");
 const diffOf=i=>i.c==null?null:i.c-i.o;
@@ -147,7 +164,7 @@ function pass(i){const t=q.value.trim().toLowerCase();if(t&&!i.n.toLowerCase().i
 function render(){
  const shown=items.map((it,ix)=>({it,ix})).filter(x=>pass(x.it)).sort((a,b)=>a.it.n.localeCompare(b.it.n));
  list.innerHTML=shown.length?shown.map(({it,ix})=>`<li class="row${it.c!=null?" done":""}" data-i="${ix}">
-  <div><div class="name">${esc(it.n)}</div><div class="meta">${esc(it.l)} · ordered ${it.o}</div></div>
+  <div><div class="name">${esc(it.n)}</div><div class="meta">${esc(it.l)} · ordered ${it.o}${onTheWay(it.n)?` · <b>${onTheWay(it.n)} on the way</b>`:""}</div></div>
   <div class="ctr"><button class="minus" data-a="-" aria-label="One less ${esc(it.n)}">−</button><input inputmode="numeric" pattern="[0-9]*" aria-label="Count for ${esc(it.n)}" value="${it.c??""}" placeholder="–"><button class="plus" data-a="+" aria-label="One more ${esc(it.n)}">+</button></div></li>`).join(""):'<li class="empty">No flavors match.</li>';
  stats()}
 function stats(){const counted=items.reduce((s,i)=>s+(i.c||0),0),ordered=items.reduce((s,i)=>s+i.o,0),done=items.filter(i=>i.c!=null).length;
@@ -163,7 +180,7 @@ q.addEventListener("input",render);
 document.getElementById("chips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(!b)return;filter=b.dataset.f;
  document.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed",c===b?"true":"false"));render()});
 document.getElementById("addForm").addEventListener("submit",e=>{e.preventDefault();const inp=document.getElementById("newName"),n=inp.value.trim();if(!n)return;
- if(!items.some(i=>i.n.toLowerCase()===n.toLowerCase()))items.push({n,l:"Added in store",o:0,c:0});inp.value="";q.value=n;filter="all";
+ if(!items.some(i=>i.n.toLowerCase()===n.toLowerCase()))items.push({n,l:"Added in store",o:0,o0:0,c:0});inp.value="";q.value=n;filter="all";
  document.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed",c.dataset.f==="all"?"true":"false"));save();render()});
 const out=document.getElementById("out"),msg=document.getElementById("msg");
 document.getElementById("copyBtn").addEventListener("click",async()=>{
@@ -218,6 +235,66 @@ subBtn.addEventListener("click",async()=>{
  subBtn.disabled=false;subBtn.textContent="Submit count";
  msg.textContent=cloud?"Submitted and saved to your Booth Tracker. ✓":"Submitted on this phone. It will sync to your Booth Tracker the next time you open it with signal.";
  showHistory()});
+// ---------- Tea orders: listed as "Ordered" until you tap Arrived ----------
+// Arrived marks are saved in the Booth Tracker's data (data.teaArrived: item id → time) and synced.
+// When an item arrives, its packets are added to that flavor's "ordered" number above.
+const ORDERS=[
+ {id:"shack-1254124564",from:"The Shack Boutique",no:"#1254124564",placed:"Dec 12, 2026",total:"$64.76",items:[
+  ["Island Babe","Dye-free loaded tea",10],["Mermaid Lemonade","Dye-free loaded tea",10],["Summer Crush","Dye-free loaded tea",10],
+  ["Dragon Sunset","Dye-free loaded tea",5],["Pretty in Pink","Dye-free loaded tea",3],["Tigersblood","Sno cone flavor",10],
+  ["Blush Rush","Sno cone flavor",5],["Gummy Bear","Candy Line",5],["Ring Pop","Candy Line",5]]}
+];
+const oid=(o,f)=>o.id+"|"+f;
+const arrivedMap=()=>{const d=readMain();return (d&&d.teaArrived&&typeof d.teaArrived==="object")?d.teaArrived:{}};
+function onTheWay(n){const a=arrivedMap(),k=n.toLowerCase();let t=0;
+ for(const o of ORDERS)for(const [f,,q] of o.items)if(f.toLowerCase()===k&&!a[oid(o,f)])t+=q;return t}
+function applyArrivals(){const a=arrivedMap(),add={};
+ for(const o of ORDERS)for(const [f,l,q] of o.items){const k=f.toLowerCase();
+  if(!items.some(i=>i.n.toLowerCase()===k))items.push({n:f,l,o:0,o0:0,c:null});
+  if(a[oid(o,f)])add[k]=(add[k]||0)+q}
+ items.forEach(i=>{i.o=(i.o0||0)+(add[i.n.toLowerCase()]||0)})}
+const day=iso=>new Date(iso).toLocaleDateString([],{month:"short",day:"numeric"});
+function renderOrders(){const a=arrivedMap();
+ document.getElementById("orders").innerHTML=ORDERS.map(o=>{
+  const total=o.items.reduce((s,x)=>s+x[2],0),inN=o.items.filter(([f])=>a[oid(o,f)]).length,all=inN===o.items.length;
+  return `<div class="ord${all?" alldone":""}"><h2>${esc(o.from)} order ${all?'<span class="tag in">All arrived</span>':'<span class="tag">Ordered</span>'}</h2>
+  <div class="osub">${esc(o.no)} · placed ${esc(o.placed)} · ${total} packets · ${esc(o.total)} · ${inN} of ${o.items.length} arrived</div>
+  ${o.items.map(([f,l,q])=>{const at=a[oid(o,f)];return `<div class="oi"><div><div class="on">${esc(f)} ×${q}${at?`<span class="tag in">Arrived ${day(at)}</span>`:'<span class="tag">Ordered</span>'}</div><div class="om">${esc(l)}</div></div>
+   ${at?`<button class="undo" type="button" data-o="${esc(o.id)}" data-f="${esc(f)}" data-on="0">Undo</button>`:`<button class="arr" type="button" data-o="${esc(o.id)}" data-f="${esc(f)}" data-on="1">Arrived ✓</button>`}</div>`}).join("")}
+  ${!all&&o.items.length-inN>1?`<div class="oacts"><button class="arr" type="button" data-o="${esc(o.id)}" data-all="1">Everything arrived</button></div>`:""}</div>`}).join("")}
+async function cloudPatch(fn){
+ if(!CFG.sync||!CFG.sync.url||!navigator.onLine)return false;
+ if(LSg("SyncDirty")==="1")return false;
+ await loadClient();
+ const sb=window.supabase.createClient(CFG.sync.url,CFG.sync.key,{auth:{storageKey:MK+"Auth",persistSession:true,autoRefreshToken:true}});
+ const {data:ses}=await sb.auth.getSession();const user=ses&&ses.session&&ses.session.user;if(!user)return false;
+ const {data:row,error}=await sb.from("booth_data").select("data").eq("user_id",user.id).maybeSingle();if(error||!row)return false;
+ const cloud=row.data||{};fn(cloud);
+ const stamp=new Date().toISOString(),device=LSg("SyncDevice")||"tea-count";
+ const {error:e2}=await sb.from("booth_data").upsert({user_id:user.id,data:cloud,updated_at:stamp,device});if(e2)return false;
+ try{localStorage.setItem(MK,JSON.stringify(cloud))}catch(e){}
+ LSs("SyncAt",stamp);LSs("SyncDirty",null);return true}
+async function setArrived(keys,on){
+ const at=new Date().toISOString();
+ const change=d=>{d.teaArrived=(d.teaArrived&&typeof d.teaArrived==="object")?d.teaArrived:{};keys.forEach(k=>{if(on){if(!d.teaArrived[k])d.teaArrived[k]=at}else delete d.teaArrived[k]})};
+ const main=readMain()||{};change(main);const wasDirty=LSg("SyncDirty")==="1";
+ try{localStorage.setItem(MK,JSON.stringify(main))}catch(e){}
+ applyArrivals();renderOrders();render();
+ let cloud=false;if(!wasDirty){try{cloud=await cloudPatch(change)}catch(e){cloud=false}}
+ if(!cloud)LSs("SyncDirty","1")}
+document.getElementById("orders").addEventListener("click",e=>{const b=e.target.closest("button[data-o]");if(!b)return;
+ const o=ORDERS.find(x=>x.id===b.dataset.o);if(!o)return;
+ if(b.dataset.all){const a=arrivedMap();setArrived(o.items.map(([f])=>oid(o,f)).filter(k=>!a[k]),true);return}
+ setArrived([oid(o,b.dataset.f)],b.dataset.on==="1")});
+// Pick up arrivals marked on another device.
+(async()=>{try{if(!CFG.sync||!CFG.sync.url||!navigator.onLine||LSg("SyncDirty")==="1")return;await loadClient();
+ const sb=window.supabase.createClient(CFG.sync.url,CFG.sync.key,{auth:{storageKey:MK+"Auth",persistSession:true,autoRefreshToken:true}});
+ const {data:ses}=await sb.auth.getSession();const user=ses&&ses.session&&ses.session.user;if(!user)return;
+ const {data:row}=await sb.from("booth_data").select("data").eq("user_id",user.id).maybeSingle();const ca=row&&row.data&&row.data.teaArrived;if(!ca)return;
+ const main=readMain()||{};if(JSON.stringify(main.teaArrived||{})===JSON.stringify(ca))return;
+ main.teaArrived=ca;try{localStorage.setItem(MK,JSON.stringify(main))}catch(e){}applyArrivals();renderOrders();render()}catch(e){}})();
+applyArrivals();
+renderOrders();
 showHistory();
 render();
 }
