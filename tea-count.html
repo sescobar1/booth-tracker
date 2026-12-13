@@ -7,7 +7,8 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>Tea packet count</title>
-<meta name="claude:search" content="A phone-friendly tally sheet for counting loaded tea drink packets on a store shelf. Each flavor has big plus and minus buttons, shows how many were ordered, and flags shortages or extras. Includes search, filters, running totals, an add-a-flavor box and a copy-results button. Like an inventory clicker or stock-take checklist.">
+<script src="config.js"></script>
+<meta name="claude:search" content="A phone-friendly tally sheet for counting loaded tea drink packets on a store shelf. Each flavor has big plus and minus buttons, shows how many were ordered. Includes search, a not-counted filter, running totals, an add-a-flavor box, a submit-count button that saves each count to the Booth Tracker, and a copy-results button. Like an inventory clicker or stock-take checklist.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -49,6 +50,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-of
     <div class="stat"><b id="sDone">0/0</b><span>flavors done</span></div>
   </div>
   <div class="bar"><i id="prog"></i></div>
+  <div class="subbed" id="lastSub" hidden></div>
 </header>
 
 <style>
@@ -63,9 +65,6 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-of
   <div class="chips" id="chips">
     <button class="chip" data-f="all" aria-pressed="true">All</button>
     <button class="chip" data-f="todo" aria-pressed="false">Not counted</button>
-    <button class="chip" data-f="short" aria-pressed="false">Short</button>
-    <button class="chip" data-f="extra" aria-pressed="false">Extra</button>
-    <button class="chip" data-f="match" aria-pressed="false">Matches</button>
   </div>
 </section>
 
@@ -101,6 +100,10 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-of
 #out{width:100%;min-height:120px;margin-top:10px;border-radius:12px;border:2px solid var(--line);background:transparent;padding:10px;font:13px/1.4 ui-monospace,monospace;display:none}
 .confirm{display:none;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .confirm.on{display:flex}
+.hist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.hist li{display:flex;justify-content:space-between;gap:10px;font-size:15px;border-bottom:1px solid var(--line);padding:6px 0}
+.hist li span{color:var(--mute);white-space:nowrap}
+.subbed{display:inline-block;margin-top:6px;font-size:13px;font-weight:700;background:rgb(255 255 255/.2);border-radius:10px;padding:2px 10px}
 </style>
 <section class="foot">
   <div class="box">
@@ -114,12 +117,17 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-of
   <div class="box">
     <h2>When you're done</h2>
     <div class="acts">
-      <button class="btn" id="copyBtn" type="button">Copy results</button>
+      <button class="btn" id="submitBtn" type="button">Submit count</button>
+      <button class="btn alt" id="copyBtn" type="button">Copy results</button>
       <button class="btn alt" id="resetBtn" type="button">Start over</button>
     </div>
     <div class="confirm" id="confirm"><span>Clear every count?</span><button class="btn warn" id="yesReset" type="button">Yes, clear</button><button class="btn alt" id="noReset" type="button">Keep them</button></div>
     <textarea id="out" readonly></textarea>
-    <p class="note" id="msg">Counts save on this phone as you tap, so you can close the page and come back.</p>
+    <p class="note" id="msg">Counts save on this phone as you tap, so you can close the page and come back. Tap <b>Submit count</b> when you're finished to save it to your Booth Tracker.</p>
+  </div>
+  <div class="box" id="histBox" hidden>
+    <h2>Submitted counts</h2>
+    <ul class="hist" id="hist"></ul>
   </div>
 </section>
 
@@ -134,19 +142,18 @@ try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s){for(const it of 
 const save=()=>{try{const counts={};items.forEach(i=>{if(i.c!=null)counts[i.n]=i.c});localStorage.setItem(KEY,JSON.stringify({counts,extra:items.filter(i=>i.l==="Added in store").map(i=>({n:i.n,c:i.c}))}))}catch(e){}};
 const list=document.getElementById("list"),q=document.getElementById("q");
 const diffOf=i=>i.c==null?null:i.c-i.o;
-const diffHtml=i=>{const d=diffOf(i);if(d===null)return'<span class="diff" style="color:var(--mute)">not counted</span>';if(d===0)return'<span class="diff ok">✓ matches</span>';return d<0?`<span class="diff low">${-d} short</span>`:`<span class="diff hi">${d} extra</span>`};
 function pass(i){const t=q.value.trim().toLowerCase();if(t&&!i.n.toLowerCase().includes(t)&&!i.l.toLowerCase().includes(t))return false;const d=diffOf(i);
- if(filter==="todo")return d===null;if(filter==="short")return d!==null&&d<0;if(filter==="extra")return d!==null&&d>0;if(filter==="match")return d===0;return true}
+ if(filter==="todo")return d===null;return true}
 function render(){
  const shown=items.map((it,ix)=>({it,ix})).filter(x=>pass(x.it)).sort((a,b)=>a.it.n.localeCompare(b.it.n));
  list.innerHTML=shown.length?shown.map(({it,ix})=>`<li class="row${it.c!=null?" done":""}" data-i="${ix}">
-  <div><div class="name">${esc(it.n)}</div><div class="meta">${esc(it.l)} · ordered ${it.o}</div>${diffHtml(it)}</div>
+  <div><div class="name">${esc(it.n)}</div><div class="meta">${esc(it.l)} · ordered ${it.o}</div></div>
   <div class="ctr"><button class="minus" data-a="-" aria-label="One less ${esc(it.n)}">−</button><input inputmode="numeric" pattern="[0-9]*" aria-label="Count for ${esc(it.n)}" value="${it.c??""}" placeholder="–"><button class="plus" data-a="+" aria-label="One more ${esc(it.n)}">+</button></div></li>`).join(""):'<li class="empty">No flavors match.</li>';
  stats()}
 function stats(){const counted=items.reduce((s,i)=>s+(i.c||0),0),ordered=items.reduce((s,i)=>s+i.o,0),done=items.filter(i=>i.c!=null).length;
  document.getElementById("sCounted").textContent=counted;document.getElementById("sOrdered").textContent=ordered;
  document.getElementById("sDone").textContent=done+"/"+items.length;document.getElementById("prog").style.width=(items.length?done/items.length*100:0)+"%"}
-function updateRow(li,it){li.classList.toggle("done",it.c!=null);li.querySelector("input").value=it.c??"";li.querySelector(".diff").outerHTML=diffHtml(it);stats();save()}
+function updateRow(li,it){li.classList.toggle("done",it.c!=null);li.querySelector("input").value=it.c??"";stats();save()}
 list.addEventListener("click",e=>{const b=e.target.closest("button[data-a]");if(!b)return;const li=b.closest("li"),it=items[+li.dataset.i];
  it.c=b.dataset.a==="+"?(it.c??0)+1:Math.max(0,(it.c??0)-1);updateRow(li,it)});
 list.addEventListener("change",e=>{if(e.target.tagName!=="INPUT")return;const li=e.target.closest("li"),it=items[+li.dataset.i];const v=e.target.value.trim();
@@ -168,6 +175,50 @@ const conf=document.getElementById("confirm");
 document.getElementById("resetBtn").addEventListener("click",()=>conf.classList.add("on"));
 document.getElementById("noReset").addEventListener("click",()=>conf.classList.remove("on"));
 document.getElementById("yesReset").addEventListener("click",()=>{items=items.filter(i=>i.l!=="Added in store");items.forEach(i=>i.c=null);conf.classList.remove("on");save();render()});
+
+// Submit: save this count into the Booth Tracker's data (data.teaCounts) and send it to the cloud.
+const CFG=window.BOOTH_CONFIG||{},MK=CFG.storageKey||"boothMonthlyTracker";
+const LSg=k=>{try{return localStorage.getItem(MK+k)}catch(e){return null}},LSs=(k,v)=>{try{v==null?localStorage.removeItem(MK+k):localStorage.setItem(MK+k,v)}catch(e){}};
+const readMain=()=>{try{return JSON.parse(localStorage.getItem(MK)||"null")}catch(e){return null}};
+const fmt=iso=>new Date(iso).toLocaleString([],{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"});
+function history(){const d=readMain();const h=(d&&Array.isArray(d.teaCounts))?d.teaCounts:[];return h.slice().sort((a,b)=>b.at.localeCompare(a.at))}
+function showHistory(){const h=history(),box=document.getElementById("histBox"),last=document.getElementById("lastSub");
+ box.hidden=!h.length;last.hidden=!h.length;if(h.length)last.textContent="Last submitted "+fmt(h[0].at);
+ document.getElementById("hist").innerHTML=h.slice(0,10).map(r=>`<li><b>${fmt(r.at)}</b><span>${r.total} packet${r.total===1?"":"s"} · ${r.flavors} flavor${r.flavors===1?"":"s"}</span></li>`).join("")}
+function loadClient(){return new Promise((ok,no)=>{if(window.supabase)return ok();const s=document.createElement("script");s.src="vendor/supabase.js";s.onload=ok;s.onerror=()=>no(new Error("no client"));document.head.appendChild(s)})}
+async function sendToCloud(rec){
+ if(!CFG.sync||!CFG.sync.url||!navigator.onLine)return false;
+ if(LSg("SyncDirty")==="1")return false; // the main app has its own unsent changes; it will sync them (with this count) next time it opens
+ await loadClient();
+ const sb=window.supabase.createClient(CFG.sync.url,CFG.sync.key,{auth:{storageKey:MK+"Auth",persistSession:true,autoRefreshToken:true}});
+ const {data:ses}=await sb.auth.getSession();const user=ses&&ses.session&&ses.session.user;if(!user)return false;
+ const {data:row,error}=await sb.from("booth_data").select("data").eq("user_id",user.id).maybeSingle();if(error||!row)return false;
+ const cloud=row.data||{};cloud.teaCounts=Array.isArray(cloud.teaCounts)?cloud.teaCounts:[];
+ if(!cloud.teaCounts.some(r=>r.id===rec.id))cloud.teaCounts.push(rec);
+ const stamp=new Date().toISOString(),device=LSg("SyncDevice")||"tea-count";
+ const {error:e2}=await sb.from("booth_data").upsert({user_id:user.id,data:cloud,updated_at:stamp,device});if(e2)return false;
+ try{localStorage.setItem(MK,JSON.stringify(cloud))}catch(e){}
+ LSs("SyncAt",stamp);LSs("SyncDirty",null);return true}
+const subBtn=document.getElementById("submitBtn");
+subBtn.addEventListener("click",async()=>{
+ const counted=items.filter(i=>i.c!=null);
+ if(!counted.length){msg.textContent="Count at least one flavor before you submit.";return}
+ const left=items.length-counted.length;
+ if(left&&!confirm(left+" flavor"+(left>1?"s aren't":" isn't")+" counted yet. Submit anyway?"))return;
+ const at=new Date().toISOString();
+ const rec={id:"tc"+Date.now().toString(36),at,total:counted.reduce((s,i)=>s+i.c,0),flavors:counted.length,
+  counts:counted.map(i=>({flavor:i.n,line:i.l,ordered:i.o,counted:i.c}))};
+ const main=readMain()||{};main.teaCounts=Array.isArray(main.teaCounts)?main.teaCounts:[];main.teaCounts.push(rec);
+ const wasDirty=LSg("SyncDirty")==="1";
+ try{localStorage.setItem(MK,JSON.stringify(main))}catch(e){}
+ subBtn.disabled=true;subBtn.textContent="Submitting…";
+ let cloud=false;
+ if(!wasDirty){try{cloud=await sendToCloud(rec)}catch(e){cloud=false}}
+ if(!cloud)LSs("SyncDirty","1");
+ subBtn.disabled=false;subBtn.textContent="Submit count";
+ msg.textContent=cloud?"Submitted and saved to your Booth Tracker. ✓":"Submitted on this phone. It will sync to your Booth Tracker the next time you open it with signal.";
+ showHistory()});
+showHistory();
 render();
 }
 </script>
